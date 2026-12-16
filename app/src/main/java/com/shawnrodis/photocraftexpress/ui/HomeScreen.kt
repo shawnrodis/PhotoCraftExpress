@@ -252,16 +252,18 @@ fun HomeScreen(
                 TextButton(onClick = { showCredits = false }) { Text("Close") }
             },
             dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = { showCredits = false; onCaptureScreen() }
-                    ) { Text("Screenshot") }
-                    TextButton(
-                        onClick = { showCredits = false; onReinstall() }
-                    ) { Text("Reinstall / patch") }
+                // Stacked: three labels side by side overflow the
+                // dialog and wrap mid-word.
+                Column(horizontalAlignment = Alignment.End) {
                     TextButton(
                         onClick = { showCredits = false; onCheckForUpdates() }
-                    ) { Text("Check for updates") }
+                    ) { Text("Check for updates", maxLines = 1, softWrap = false) }
+                    TextButton(
+                        onClick = { showCredits = false; onReinstall() }
+                    ) { Text("Reinstall / patch", maxLines = 1, softWrap = false) }
+                    TextButton(
+                        onClick = { showCredits = false; onCaptureScreen() }
+                    ) { Text("Screenshot", maxLines = 1, softWrap = false) }
                 }
             }
         )

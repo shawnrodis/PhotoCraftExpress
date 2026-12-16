@@ -308,7 +308,7 @@ Uses the workspace-local toolchain (JDK 17, Gradle 8.7, Android SDK 35):
 ```
 
 Package `com.shawnrodis.photocraftexpress`, minSdk 26, targetSdk 35,
-version 0.2.8 (versionCode 11).
+version 0.2.9 (versionCode 12).
 
 Build note: Gradle's Java networking is blocked in the build sandbox, so
 the ML Kit dependency closure is resolved offline from a local Maven mirror

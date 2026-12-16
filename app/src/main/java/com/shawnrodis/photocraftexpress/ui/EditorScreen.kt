@@ -2028,10 +2028,18 @@ private fun AboutDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         },
         dismissButton = {
-            Row {
-                TextButton(onClick = onCaptureScreen) { Text("Screenshot") }
-                TextButton(onClick = onReinstall) { Text("Reinstall / patch") }
-                TextButton(onClick = onCheckForUpdates) { Text("Check for updates") }
+            // Stacked: three labels side by side overflow the
+            // dialog and wrap mid-word.
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onCheckForUpdates) {
+                    Text("Check for updates", maxLines = 1, softWrap = false)
+                }
+                TextButton(onClick = onReinstall) {
+                    Text("Reinstall / patch", maxLines = 1, softWrap = false)
+                }
+                TextButton(onClick = onCaptureScreen) {
+                    Text("Screenshot", maxLines = 1, softWrap = false)
+                }
             }
         }
     )
