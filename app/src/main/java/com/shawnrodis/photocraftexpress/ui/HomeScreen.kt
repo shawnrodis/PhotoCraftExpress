@@ -74,6 +74,8 @@ fun HomeScreen(
     onPickPhoto: () -> Unit,
     onOpenPhoto: (Uri) -> Unit,
     onCheckForUpdates: () -> Unit = {},
+    onReinstall: () -> Unit = {},
+    onCaptureScreen: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searchOpen by remember { mutableStateOf(false) }
@@ -233,7 +235,7 @@ fun HomeScreen(
     if (showCredits) {
         AlertDialog(
             onDismissRequest = { showCredits = false },
-            title = { Text("PhotoCraft Express 0.2.7") },
+            title = { Text("PhotoCraft Express ${com.shawnrodis.photocraftexpress.BuildConfig.VERSION_NAME}") },
             text = {
                 Text(
                     "A photo editor with an original codebase and hand-drawn icons. " +
@@ -250,9 +252,17 @@ fun HomeScreen(
                 TextButton(onClick = { showCredits = false }) { Text("Close") }
             },
             dismissButton = {
-                TextButton(
-                    onClick = { showCredits = false; onCheckForUpdates() }
-                ) { Text("Check for updates") }
+                Row {
+                    TextButton(
+                        onClick = { showCredits = false; onCaptureScreen() }
+                    ) { Text("Screenshot") }
+                    TextButton(
+                        onClick = { showCredits = false; onReinstall() }
+                    ) { Text("Reinstall / patch") }
+                    TextButton(
+                        onClick = { showCredits = false; onCheckForUpdates() }
+                    ) { Text("Check for updates") }
+                }
             }
         )
     }

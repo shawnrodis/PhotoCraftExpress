@@ -2,7 +2,6 @@ package com.shawnrodis.photocraftexpress.ui
 
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -15,9 +14,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * In-app updates, following the Toolbox pattern: on launch the app checks
- * GitHub Releases at most once per 24 hours; the About dialog also has a
- * manual "Check for updates". A newer release shows its notes with a
+ * In-app updates, following the Toolbox pattern: the app checks GitHub
+ * Releases every time it opens; the About dialog also has a manual
+ * "Check for updates" and "Reinstall / patch" (installs the latest
+ * release over this copy, even the same version; never downgrades). A newer release shows its notes with a
  * Download button; the APK is downloaded to cache and handed to the
  * system installer. Nothing ever installs silently — the user always taps
  * Download, then taps Install in the system prompt. (The first true
@@ -27,8 +27,6 @@ import java.net.URL
 object UpdateChecker {
 
     const val REPO = "shawnrodis/PhotoCraftExpress"
-    private const val PREFS_LAST_CHECK = "last_update_check_ms"
-    private const val CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
     data class ReleaseInfo(
         val tag: String,
@@ -84,15 +82,6 @@ object UpdateChecker {
         } catch (e: Exception) {
             null
         }
-    }
-
-    fun shouldCheck(prefs: SharedPreferences): Boolean {
-        val last = prefs.getLong(PREFS_LAST_CHECK, 0L)
-        return System.currentTimeMillis() - last >= CHECK_INTERVAL_MS
-    }
-
-    fun markChecked(prefs: SharedPreferences) {
-        prefs.edit().putLong(PREFS_LAST_CHECK, System.currentTimeMillis()).apply()
     }
 
     /** Fetches the latest release from GitHub. Null on any failure. */

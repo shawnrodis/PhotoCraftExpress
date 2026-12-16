@@ -113,18 +113,50 @@ private fun AppRoot() {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("photocraft_express", Context.MODE_PRIVATE) }
 
-    // In-app updates: automatic check on launch, throttled to once per 24h,
-    // plus a manual check from the About dialog. Never silent: the user
-    // always taps Download, then Install in the system prompt.
+    // In-app updates: automatic check every time the app opens, plus a
+    // manual check and Reinstall / patch from the About dialog. Never
+    // silent: the user always taps Download, then Install in the system
+    // prompt.
     var updateInfo by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
     var downloadingUpdate by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (UpdateChecker.shouldCheck(prefs)) {
-            UpdateChecker.markChecked(prefs)
+        val latest = UpdateChecker.fetchLatest()
+        if (latest != null && UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)) {
+            updateInfo = latest
+        }
+    }
+
+    // Reinstall / patch: install the latest release over this copy,
+    // even when it is the same version. Refuses an older release.
+    fun reinstallPatch() {
+        scope.launch {
             val latest = UpdateChecker.fetchLatest()
-            if (latest != null && UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)) {
-                updateInfo = latest
+            when {
+                latest == null -> Toast.makeText(
+                    context, "Couldn't check for the latest release.", Toast.LENGTH_SHORT
+                ).show()
+                UpdateChecker.isNewer(BuildConfig.VERSION_NAME, latest.tag) ->
+                    Toast.makeText(
+                        context,
+                        "Latest release ${latest.versionName} is older than this copy — not downgrading.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                else -> updateInfo = latest
             }
+        }
+    }
+
+    // Screenshot capture: current screen to Downloads, stable name.
+    fun captureScreen(name: String) {
+        val activity = context as? android.app.Activity ?: return
+        scope.launch {
+            val ok = com.shawnrodis.photocraftexpress.ui.Screenshots
+                .captureScreen(activity, name)
+            Toast.makeText(
+                context,
+                if (ok) "Saved $name to Downloads." else "Screenshot failed.",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -210,7 +242,9 @@ private fun AppRoot() {
                 source = editorSource!!,
                 sourceUri = uri,
                 onBack = { editingUri = null },
-                onCheckForUpdates = { manualUpdateCheck() }
+                onCheckForUpdates = { manualUpdateCheck() },
+                onReinstall = { reinstallPatch() },
+                onCaptureScreen = { captureScreen("photocraft-editor.png") }
             )
         }
 
@@ -236,7 +270,9 @@ private fun AppRoot() {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             onOpenPhoto = { openPhoto(it) },
-            onCheckForUpdates = { manualUpdateCheck() }
+            onCheckForUpdates = { manualUpdateCheck() },
+            onReinstall = { reinstallPatch() },
+            onCaptureScreen = { captureScreen("photocraft-home.png") }
         )
     }
 
@@ -245,7 +281,13 @@ private fun AppRoot() {
     if (info != null) {
         AlertDialog(
             onDismissRequest = { if (!downloadingUpdate) updateInfo = null },
-            title = { Text("Update available: ${info.versionName}") },
+            title = {
+                Text(
+                    if (UpdateChecker.isNewer(info.tag, BuildConfig.VERSION_NAME))
+                        "Update available: ${info.versionName}"
+                    else "Reinstall / patch: ${info.versionName}"
+                )
+            },
             text = {
                 Text(
                     if (info.notes.isNotBlank()) info.notes

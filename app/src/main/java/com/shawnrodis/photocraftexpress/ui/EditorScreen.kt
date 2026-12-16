@@ -154,7 +154,9 @@ fun EditorScreen(
     source: PixelImage,
     sourceUri: Uri,
     onBack: () -> Unit,
-    onCheckForUpdates: () -> Unit = {}
+    onCheckForUpdates: () -> Unit = {},
+    onReinstall: () -> Unit = {},
+    onCaptureScreen: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -967,6 +969,14 @@ fun EditorScreen(
                         onClick = { menuOpen = false; onCheckForUpdates() }
                     )
                     DropdownMenuItem(
+                        text = { Text("Reinstall / patch") },
+                        onClick = { menuOpen = false; onReinstall() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Screenshot") },
+                        onClick = { menuOpen = false; onCaptureScreen() }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Reset edits") },
                         onClick = { menuOpen = false; resetEdits() }
                     )
@@ -1590,7 +1600,9 @@ fun EditorScreen(
     if (showAbout) {
         AboutDialog(
             onDismiss = { showAbout = false },
-            onCheckForUpdates = { showAbout = false; onCheckForUpdates() }
+            onCheckForUpdates = { showAbout = false; onCheckForUpdates() },
+            onReinstall = { showAbout = false; onReinstall() },
+            onCaptureScreen = { showAbout = false; onCaptureScreen() }
         )
     }
 }
@@ -1983,11 +1995,13 @@ private fun SplitCompareView(
 @Composable
 private fun AboutDialog(
     onDismiss: () -> Unit,
-    onCheckForUpdates: () -> Unit
+    onCheckForUpdates: () -> Unit,
+    onReinstall: () -> Unit = {},
+    onCaptureScreen: () -> Unit = {}
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("PhotoCraft Express 0.2.7") },
+        title = { Text("PhotoCraft Express ${com.shawnrodis.photocraftexpress.BuildConfig.VERSION_NAME}") },
         text = {
             Text(
                 "A photo editor with an original codebase and hand-drawn icons. " +
@@ -2014,7 +2028,11 @@ private fun AboutDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         },
         dismissButton = {
-            TextButton(onClick = onCheckForUpdates) { Text("Check for updates") }
+            Row {
+                TextButton(onClick = onCaptureScreen) { Text("Screenshot") }
+                TextButton(onClick = onReinstall) { Text("Reinstall / patch") }
+                TextButton(onClick = onCheckForUpdates) { Text("Check for updates") }
+            }
         }
     )
 }

@@ -262,8 +262,10 @@ no sign-in and no cloud features, by design):
   are hardcoded), Set as Wallpaper, and Print (system print UI). No
   Facebook integration. The render itself is unchanged: full resolution
   with the 24 MP cap, FileProvider staging for shares.
-- **Updates** — the About dialog has "Check for updates", and the app
-  checks GitHub Releases on launch at most once per 24 hours. A newer
+- **Updates** — the About dialog has "Check for updates" and
+  "Reinstall / patch" (installs the latest release over this copy, even
+  the same version; never downgrades), and the app checks GitHub
+  Releases every time it opens. A newer
   release shows its notes with a Download button; the APK downloads to
   cache and hands off to the system installer. Nothing ever installs
   silently — the user always taps to install. The first true one-tap
@@ -306,7 +308,7 @@ Uses the workspace-local toolchain (JDK 17, Gradle 8.7, Android SDK 35):
 ```
 
 Package `com.shawnrodis.photocraftexpress`, minSdk 26, targetSdk 35,
-version 0.2.0 (versionCode 3).
+version 0.2.8 (versionCode 11).
 
 Build note: Gradle's Java networking is blocked in the build sandbox, so
 the ML Kit dependency closure is resolved offline from a local Maven mirror
