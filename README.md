@@ -320,3 +320,12 @@ and selfie-segmentation AARs bundle their models on-device
 runtime — but the face/segmentation APIs still route through Play
 Services classes, so a device without Play Services may fail analysis
 gracefully (Face/Background tools show their "not found" states).
+
+## Donations
+
+PhotoCraft Express is free and open source, and it will stay that way.
+If it helped you and you'd like to say thanks, donations are
+completely optional — any amount is good, and no amount is expected.
+
+- **Venmo:** [@Shawn-Rodis](https://venmo.com/u/Shawn-Rodis)
+- **Cash App:** [$ShawnRodis](https://cash.app/$ShawnRodis)
