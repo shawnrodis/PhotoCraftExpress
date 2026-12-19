@@ -361,17 +361,24 @@ private fun AppRoot() {
                                 Toast.makeText(
                                     context, downloadError ?: "Download failed.", Toast.LENGTH_LONG
                                 ).show()
-                            } else if (!UpdateChecker.installApk(context, file)) {
-                                Toast.makeText(
-                                    context,
-                                    "Allow installing unknown apps, then tap Download again.",
-                                    Toast.LENGTH_LONG
-                                ).show()
                             } else {
-                                // Verified download handed to the system
-                                // installer: this asset is the new
-                                // installed baseline for patch detection.
-                                UpdateChecker.recordInstalled(context, info.fingerprint)
+                                // Verified download about to go to the
+                                // system installer: record it as pending,
+                                // witnessed by the package's
+                                // lastUpdateTime. It only becomes the
+                                // installed baseline on a later launch
+                                // if the package actually changed — a
+                                // cancelled installer prompt must not
+                                // baseline the patch away.
+                                UpdateChecker.recordPendingInstall(context, info.fingerprint)
+                                if (!UpdateChecker.installApk(context, file)) {
+                                    UpdateChecker.clearPendingInstall(context)
+                                    Toast.makeText(
+                                        context,
+                                        "Allow installing unknown apps, then tap Download again.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
                             }
                             updateInfo = null
                         }

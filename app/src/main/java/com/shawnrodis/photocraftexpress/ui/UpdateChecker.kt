@@ -32,6 +32,14 @@ import java.security.MessageDigest
  * (zip) header, and SHA-256 against GitHub's published digest (when
  * present).
  *
+ * Handing an APK to the system installer only records a *pending*
+ * fingerprint, witnessed by the package's lastUpdateTime at that
+ * moment. On the next check the pending fingerprint is promoted to
+ * the installed baseline only if lastUpdateTime has changed (the
+ * install really happened); a cancelled installer prompt leaves it
+ * unchanged, so the pending record is dropped and the patch is
+ * offered again instead of being baselined away forever.
+ *
  * Nothing ever installs silently — the user always taps Download,
  * then taps Install in the system prompt.
  */
@@ -42,6 +50,8 @@ object UpdateChecker {
     private const val PREFS = "photocraft_express"
     private const val KEY_INSTALLED_FINGERPRINT = "update_installed_fingerprint"
     private const val KEY_DISMISSED_FINGERPRINT = "update_dismissed_fingerprint"
+    private const val KEY_PENDING_FINGERPRINT = "update_pending_fingerprint"
+    private const val KEY_PENDING_LAST_UPDATE_TIME = "update_pending_last_update_time"
 
     data class ReleaseInfo(
         val tag: String,
@@ -155,10 +165,83 @@ object UpdateChecker {
     }
 
     /**
+     * Pure promotion rule: a pending fingerprint becomes the installed
+     * baseline only when the package actually changed since it was
+     * recorded ([currentLastUpdateTime] differs from the witnessed
+     * value) and the running build is the pending asset's version.
+     * An unchanged witness means the installer prompt was cancelled.
+     */
+    fun shouldPromotePending(
+        pendingFingerprint: String,
+        witnessLastUpdateTime: Long,
+        currentLastUpdateTime: Long,
+        currentVersion: String
+    ): Boolean {
+        if (pendingFingerprint.isEmpty()) return false
+        if (witnessLastUpdateTime == 0L || currentLastUpdateTime == 0L) return false
+        if (currentLastUpdateTime == witnessLastUpdateTime) return false
+        val v = fingerprintVersion(pendingFingerprint) ?: return false
+        return compareVersions(v, currentVersion) == 0
+    }
+
+    private fun packageLastUpdateTime(context: Context): Long = try {
+        context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+    } catch (e: Exception) {
+        0L
+    }
+
+    /**
+     * Records [fingerprint] as pending, witnessed by the package's
+     * current lastUpdateTime. Call right before launching the system
+     * installer; committed synchronously because a successful install
+     * replaces this process. Not yet the installed baseline — see
+     * [promotePending].
+     */
+    fun recordPendingInstall(context: Context, fingerprint: String) {
+        if (fingerprint.isEmpty()) return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PENDING_FINGERPRINT, fingerprint)
+            .putLong(KEY_PENDING_LAST_UPDATE_TIME, packageLastUpdateTime(context))
+            .commit()
+    }
+
+    /** Drops any pending record (installer never launched / cancelled). */
+    fun clearPendingInstall(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(KEY_PENDING_FINGERPRINT)
+            .remove(KEY_PENDING_LAST_UPDATE_TIME)
+            .commit()
+    }
+
+    /**
+     * Resolves a pending fingerprint against the package witness:
+     * promoted to the installed baseline if the package changed since
+     * the installer was launched, dropped if it did not (cancelled
+     * prompt), so the patch is offered again.
+     */
+    fun promotePending(context: Context, currentVersion: String) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val pending = prefs.getString(KEY_PENDING_FINGERPRINT, "") ?: ""
+        if (pending.isEmpty()) return
+        val witness = prefs.getLong(KEY_PENDING_LAST_UPDATE_TIME, 0L)
+        if (shouldPromotePending(
+                pending, witness, packageLastUpdateTime(context), currentVersion
+            )
+        ) {
+            recordInstalled(context, pending)
+        }
+        clearPendingInstall(context)
+    }
+
+    /**
      * Applies the baseline rule for [latest] against the running
      * [currentVersion], then returns the decision for this check.
      */
     fun decide(context: Context, currentVersion: String, latest: ReleaseInfo, manual: Boolean): Decision {
+        // A pending install from a previous launch either really
+        // installed (package changed) and becomes the baseline, or
+        // was cancelled and is dropped before deciding.
+        promotePending(context, currentVersion)
         var installed = installedFingerprint(context)
         if (needsBaseline(currentVersion, latest.versionName, installed)) {
             // First check with patch detection (or installed by hand):

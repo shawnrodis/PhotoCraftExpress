@@ -102,6 +102,38 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun pendingPromotesOnlyWhenPackageChanged() {
+        val pending = fp("0.2.10", size = 101)
+        // Install really happened: lastUpdateTime moved, same version.
+        assertTrue(
+            UpdateChecker.shouldPromotePending(pending, 1000L, 2000L, "0.2.10")
+        )
+        // Cancelled installer prompt: witness unchanged, no baseline.
+        assertFalse(
+            UpdateChecker.shouldPromotePending(pending, 1000L, 1000L, "0.2.10")
+        )
+        // No witness recorded / unreadable: never promote blind.
+        assertFalse(
+            UpdateChecker.shouldPromotePending(pending, 0L, 2000L, "0.2.10")
+        )
+        assertFalse(
+            UpdateChecker.shouldPromotePending(pending, 1000L, 0L, "0.2.10")
+        )
+        assertFalse(
+            UpdateChecker.shouldPromotePending("", 1000L, 2000L, "0.2.10")
+        )
+        // Package changed to a different version than the pending
+        // asset (installed by hand): do not claim the pending asset.
+        assertFalse(
+            UpdateChecker.shouldPromotePending(fp("0.2.11"), 1000L, 2000L, "0.2.10")
+        )
+        // Newer-version update installed: promotes once running it.
+        assertTrue(
+            UpdateChecker.shouldPromotePending(fp("0.2.11"), 1000L, 2000L, "0.2.11")
+        )
+    }
+
+    @Test
     fun parseLatestPicksExactAssetWithFingerprintFields() {
         val json = """
             {"tag_name":"v0.2.10","body":"notes","assets":[
