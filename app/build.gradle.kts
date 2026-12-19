@@ -60,6 +60,11 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        // Unit tests touch Android stubs (e.g. Log via ExifInterface);
+        // return defaults instead of throwing "not mocked".
+        unitTests.isReturnDefaultValues = true
+    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
