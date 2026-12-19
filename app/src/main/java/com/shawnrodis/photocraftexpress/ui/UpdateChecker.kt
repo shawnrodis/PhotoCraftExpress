@@ -228,7 +228,10 @@ object UpdateChecker {
                 pending, witness, packageLastUpdateTime(context), currentVersion
             )
         ) {
+            Diagnostics.log("update", "install confirmed for ${fingerprintVersion(pending)}; baselined")
             recordInstalled(context, pending)
+        } else {
+            Diagnostics.log("update", "pending install not confirmed (installer cancelled?); dropped")
         }
         clearPendingInstall(context)
     }
@@ -249,7 +252,7 @@ object UpdateChecker {
             installed = latest.fingerprint
             recordInstalled(context, installed)
         }
-        return decision(
+        val result = decision(
             current = currentVersion,
             latest = latest.versionName,
             fingerprint = latest.fingerprint,
@@ -257,6 +260,13 @@ object UpdateChecker {
             dismissedFingerprint = dismissedFingerprint(context),
             manual = manual
         )
+        Diagnostics.log(
+            "update",
+            "check ${if (manual) "manual" else "launch"}: current=$currentVersion " +
+                "latest=${latest.versionName} asset=${latest.assetName} " +
+                "size=${latest.assetSize} decision=$result"
+        )
+        return result
     }
 
     /** Parses a GitHub "latest release" JSON body. Null on bad input. */
@@ -312,11 +322,19 @@ object UpdateChecker {
             conn.setRequestProperty("User-Agent", "PhotoCraftExpress")
             conn.connectTimeout = 15000
             conn.readTimeout = 15000
-            if (conn.responseCode != 200) return@withContext null
+            if (conn.responseCode != 200) {
+                Diagnostics.error("update", "check failed: GitHub HTTP ${conn.responseCode}")
+                return@withContext null
+            }
             val body = conn.inputStream.bufferedReader().readText()
             conn.disconnect()
-            parseLatest(body)
+            val info = parseLatest(body)
+            if (info == null) {
+                Diagnostics.error("update", "check failed: could not parse the latest release")
+            }
+            info
         } catch (e: Exception) {
+            Diagnostics.error("update", "check failed", e)
             null
         }
     }
@@ -377,9 +395,13 @@ object UpdateChecker {
         onError: (String) -> Unit = {}
     ): File? = withContext(Dispatchers.IO) {
         val url = info.apkUrl ?: run {
+            Diagnostics.error("update", "download failed: release ${info.versionName} has no APK attached")
             onError("This release has no APK attached.")
             return@withContext null
         }
+        Diagnostics.log(
+            "update", "download start: ${info.assetName} (${info.assetSize} bytes)"
+        )
         try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val file = File(dir, info.assetName.ifEmpty { expectedAssetName(info.versionName) })
@@ -387,6 +409,7 @@ object UpdateChecker {
             conn.connectTimeout = 20000
             conn.readTimeout = 60000
             if (conn.responseCode != 200) {
+                Diagnostics.error("update", "download failed: HTTP ${conn.responseCode}")
                 onError("Download failed.")
                 return@withContext null
             }
@@ -396,12 +419,17 @@ object UpdateChecker {
             conn.disconnect()
             val problem = verifyDownload(file, info)
             if (problem != null) {
+                Diagnostics.error("update", "download verification failed: $problem")
                 file.delete()
                 onError(problem)
                 return@withContext null
             }
+            Diagnostics.log(
+                "update", "download ok and verified: ${file.name} (${file.length()} bytes)"
+            )
             file
         } catch (e: Exception) {
+            Diagnostics.error("update", "download failed", e)
             onError("Download failed.")
             null
         }
@@ -416,6 +444,7 @@ object UpdateChecker {
         return try {
             val pm = context.packageManager
             if (!pm.canRequestPackageInstalls()) {
+                Diagnostics.log("update", "install blocked: unknown-apps permission not granted yet")
                 val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                     data = Uri.parse("package:${context.packageName}")
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -432,8 +461,10 @@ object UpdateChecker {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(intent)
+            Diagnostics.log("update", "installer launched for ${apkFile.name}")
             true
         } catch (e: Exception) {
+            Diagnostics.error("update", "installer launch failed for ${apkFile.name}", e)
             false
         }
     }

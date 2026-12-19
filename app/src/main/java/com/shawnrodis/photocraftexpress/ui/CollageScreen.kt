@@ -75,7 +75,7 @@ fun CollageScreen(
     LaunchedEffect(uris) {
         bitmaps = withContext(Dispatchers.IO) {
             uris.take(CollageMath.MAX_PHOTOS).mapNotNull { uri ->
-                BitmapBridge.loadImage(context, uri, maxLongEdge = 1600)
+                BitmapBridge.loadImage(context, uri, maxLongEdge = 1600, logLabel = "collage open")
                     ?.let { BitmapBridge.toBitmap(it) }
             }
         }

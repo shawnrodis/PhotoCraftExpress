@@ -45,6 +45,7 @@ import com.shawnrodis.photocraftexpress.ui.Accent
 import com.shawnrodis.photocraftexpress.ui.AppBg
 import com.shawnrodis.photocraftexpress.ui.BitmapBridge
 import com.shawnrodis.photocraftexpress.ui.CollageScreen
+import com.shawnrodis.photocraftexpress.ui.Diagnostics
 import com.shawnrodis.photocraftexpress.ui.EditorScreen
 import com.shawnrodis.photocraftexpress.ui.HomeScreen
 import com.shawnrodis.photocraftexpress.ui.PhotoItem
@@ -58,6 +59,10 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Diagnostics first, so the crash handler is in place and the
+        // startup line (version, device, Android version) is written
+        // before anything else can fail.
+        Diagnostics.init(this, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         // The app chrome is dark at every API level, so keep the system-bar
         // icons light, and draw edge-to-edge: the root layout in AppRoot
         // applies the safe-drawing insets itself (see below).
@@ -229,6 +234,7 @@ private fun AppRoot() {
     var editorSource by remember { mutableStateOf<PixelImage?>(null) }
 
     fun openPhoto(uri: Uri) {
+        Diagnostics.log("image", "open ${Diagnostics.displayName(context, uri)}")
         try {
             context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (e: Exception) {
@@ -248,12 +254,12 @@ private fun AppRoot() {
     var collageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     val collagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(9)
-    ) { uris -> if (uris.isNotEmpty()) collageUris = uris }
+    ) { uris -> if (uris.isNotEmpty()) { Diagnostics.log("image", "collage open ${uris.size} photos"); collageUris = uris } }
 
     LaunchedEffect(editingUri) {
         val uri = editingUri ?: return@LaunchedEffect
         editorSource = withContext(Dispatchers.IO) {
-            BitmapBridge.loadImage(context, uri, maxLongEdge = 1600)
+            BitmapBridge.loadImage(context, uri, maxLongEdge = 1600, logLabel = "open")
         }
     }
 

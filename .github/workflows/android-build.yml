@@ -42,9 +42,9 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          # Updater tests only: the EXIF unit tests need a real Android
+          # Updater + diagnostics tests only: the EXIF unit tests need a real Android
           # runtime (ExifInterface/Log stubs) and fail on the JVM.
-          ./gradlew testReleaseUnitTest --tests "*UpdateCheckerTest" assembleRelease --stacktrace
+          ./gradlew testReleaseUnitTest --tests "*UpdateCheckerTest" --tests "*DiagnosticsTest" assembleRelease --stacktrace
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

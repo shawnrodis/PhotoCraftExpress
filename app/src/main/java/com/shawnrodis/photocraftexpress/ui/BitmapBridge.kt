@@ -42,7 +42,37 @@ object BitmapBridge {
      * at most [maxLongEdge] and its pixel count stays under [maxPixels].
      * Returns null if the image cannot be decoded.
      */
-    fun loadImage(context: Context, uri: Uri, maxLongEdge: Int, maxPixels: Long = Long.MAX_VALUE): PixelImage? {
+    fun loadImage(
+        context: Context, uri: Uri, maxLongEdge: Int, maxPixels: Long = Long.MAX_VALUE,
+        logLabel: String? = null
+    ): PixelImage? {
+        // Diagnostics: labelled loads (open, export source, collage,
+        // inserted photo) log success/failure with the file name
+        // only. Unlabelled loads (thumbnails) stay quiet.
+        val result = try {
+            loadImageInner(context, uri, maxLongEdge, maxPixels)
+        } catch (e: Exception) {
+            if (logLabel != null) {
+                Diagnostics.error(
+                    "image", "$logLabel failed: ${Diagnostics.displayName(context, uri)}", e
+                )
+            }
+            throw e
+        }
+        if (logLabel != null) {
+            val name = Diagnostics.displayName(context, uri)
+            if (result == null) {
+                Diagnostics.error("image", "$logLabel failed (undecodable): $name")
+            } else {
+                Diagnostics.log(
+                    "image", "$logLabel ok: $name ${result.width}x${result.height}"
+                )
+            }
+        }
+        return result
+    }
+
+    private fun loadImageInner(context: Context, uri: Uri, maxLongEdge: Int, maxPixels: Long): PixelImage? {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }

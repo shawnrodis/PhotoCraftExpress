@@ -59,6 +59,12 @@ system installer if you tap Download. The download is verified against
 GitHub's published size and SHA-256 digest first. Nothing installs
 silently.
 
+For bug reports there is a diagnostics log (About dialog, on by
+default, can be turned off): a small rotating local file recording
+startup, update checks, photo opens, saves, exports and crashes —
+file names only, no photos. Copy or share it from the About dialog;
+nothing is sent anywhere unless you do.
+
 ## Release notes
 
 Older version notes live on the

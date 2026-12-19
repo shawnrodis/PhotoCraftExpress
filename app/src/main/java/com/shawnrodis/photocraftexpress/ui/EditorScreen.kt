@@ -550,7 +550,7 @@ fun EditorScreen(
             )
             selInsertedId = id
             scope.launch(Dispatchers.IO) {
-                val px = BitmapBridge.loadImage(context, uri, 1200)
+                val px = BitmapBridge.loadImage(context, uri, 1200, logLabel = "insert open")
                 if (px != null) {
                     val bmp = BitmapBridge.toBitmap(px)
                     insertedBitmaps = insertedBitmaps + (id.toString() to bmp)
@@ -2106,6 +2106,7 @@ private fun AboutDialog(
         onDismissRequest = onDismiss,
         title = { Text("PhotoCraft Express ${com.shawnrodis.photocraftexpress.BuildConfig.VERSION_NAME}") },
         text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(
                 "A photo editor with an original codebase and hand-drawn icons. " +
                     "Its adjustment engine's mathematics follows PhotoCraft " +
@@ -2126,6 +2127,8 @@ private fun AboutDialog(
                     "button opens the full export screen with format, size, quality " +
                     "and watermark options."
             )
+            DiagnosticsSection()
+            }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Close") }

@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
@@ -274,16 +276,19 @@ fun HomeScreen(
             onDismissRequest = { showCredits = false },
             title = { Text("PhotoCraft Express ${com.shawnrodis.photocraftexpress.BuildConfig.VERSION_NAME}") },
             text = {
-                Text(
-                    "A photo editor with an original codebase and hand-drawn icons. " +
-                        "Its adjustment engine's mathematics follows PhotoCraft " +
-                        "(github.com/storytold/photocraft), the open-source clean-room " +
-                        "photo editor by storytold / ArtCraft, used under the MIT OR " +
-                        "Apache-2.0 licenses — see the NOTICE file in the source repo.\n\n" +
-                        "The interface recreates Photoshop Express's layout and flow " +
-                        "with original artwork. PhotoCraft Express is not affiliated " +
-                        "with or endorsed by storytold/ArtCraft or Adobe."
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "A photo editor with an original codebase and hand-drawn icons. " +
+                            "Its adjustment engine's mathematics follows PhotoCraft " +
+                            "(github.com/storytold/photocraft), the open-source clean-room " +
+                            "photo editor by storytold / ArtCraft, used under the MIT OR " +
+                            "Apache-2.0 licenses — see the NOTICE file in the source repo.\n\n" +
+                            "The interface recreates Photoshop Express's layout and flow " +
+                            "with original artwork. PhotoCraft Express is not affiliated " +
+                            "with or endorsed by storytold/ArtCraft or Adobe."
+                    )
+                    DiagnosticsSection()
+                }
             },
             confirmButton = {
                 TextButton(onClick = { showCredits = false }) { Text("Close") }
