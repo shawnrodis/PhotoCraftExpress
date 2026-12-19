@@ -114,15 +114,23 @@ private fun AppRoot() {
     val prefs = remember { context.getSharedPreferences("photocraft_express", Context.MODE_PRIVATE) }
 
     // In-app updates: automatic check every time the app opens, plus a
-    // manual check and Reinstall / patch from the About dialog. Never
-    // silent: the user always taps Download, then Install in the system
-    // prompt.
+    // manual check and Reinstall / patch from the About dialog. The
+    // check compares version and APK asset fingerprint, so a
+    // same-version patched build is offered too; dismissing is per
+    // asset (silent checks stay quiet for that exact asset, manual
+    // checks always show it). Never silent install: the user always
+    // taps Download, then Install in the system prompt.
     var updateInfo by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
+    var updateIsPatch by remember { mutableStateOf(false) }
     var downloadingUpdate by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val latest = UpdateChecker.fetchLatest()
-        if (latest != null && UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)) {
-            updateInfo = latest
+        if (latest != null) {
+            when (UpdateChecker.decide(context, BuildConfig.VERSION_NAME, latest, manual = false)) {
+                UpdateChecker.Decision.AVAILABLE -> { updateIsPatch = false; updateInfo = latest }
+                UpdateChecker.Decision.PATCH_AVAILABLE -> { updateIsPatch = true; updateInfo = latest }
+                else -> Unit
+            }
         }
     }
 
@@ -141,7 +149,7 @@ private fun AppRoot() {
                         "Latest release ${latest.versionName} is older than this copy — not downgrading.",
                         Toast.LENGTH_LONG
                     ).show()
-                else -> updateInfo = latest
+                else -> { updateIsPatch = false; updateInfo = latest }
             }
         }
     }
@@ -167,10 +175,18 @@ private fun AppRoot() {
                 latest == null -> Toast.makeText(
                     context, "Couldn't check for updates.", Toast.LENGTH_SHORT
                 ).show()
-                UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME) -> updateInfo = latest
-                else -> Toast.makeText(
-                    context, "You're up to date.", Toast.LENGTH_SHORT
-                ).show()
+                else -> when (UpdateChecker.decide(context, BuildConfig.VERSION_NAME, latest, manual = true)) {
+                    UpdateChecker.Decision.AVAILABLE -> { updateIsPatch = false; updateInfo = latest }
+                    UpdateChecker.Decision.PATCH_AVAILABLE -> { updateIsPatch = true; updateInfo = latest }
+                    UpdateChecker.Decision.OLDER -> Toast.makeText(
+                        context,
+                        "Latest release ${latest.versionName} is older than this copy — not downgrading.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    else -> Toast.makeText(
+                        context, "You're up to date.", Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
         }
     }
@@ -280,18 +296,31 @@ private fun AppRoot() {
     val info = updateInfo
     if (info != null) {
         AlertDialog(
-            onDismissRequest = { if (!downloadingUpdate) updateInfo = null },
+            onDismissRequest = {
+                if (!downloadingUpdate) {
+                    UpdateChecker.recordDismissed(context, info.fingerprint)
+                    updateInfo = null
+                }
+            },
             title = {
                 Text(
-                    if (UpdateChecker.isNewer(info.tag, BuildConfig.VERSION_NAME))
-                        "Update available: ${info.versionName}"
-                    else "Reinstall / patch: ${info.versionName}"
+                    when {
+                        UpdateChecker.isNewer(info.tag, BuildConfig.VERSION_NAME) ->
+                            "Update available: ${info.versionName}"
+                        updateIsPatch -> "Patch available: ${info.versionName}"
+                        else -> "Reinstall / patch: ${info.versionName}"
+                    }
                 )
             },
             text = {
                 Text(
-                    if (info.notes.isNotBlank()) info.notes
-                    else "A newer version of PhotoCraft Express is available."
+                    when {
+                        updateIsPatch ->
+                            "A patched build of ${info.versionName} is available — same version, newer build." +
+                                if (info.notes.isNotBlank()) "\n\n${info.notes}" else ""
+                        info.notes.isNotBlank() -> info.notes
+                        else -> "A newer version of PhotoCraft Express is available."
+                    }
                 )
             },
             confirmButton = {
@@ -309,14 +338,12 @@ private fun AppRoot() {
                         }
                         downloadingUpdate = true
                         scope.launch {
-                            val file = UpdateChecker.downloadApk(
-                                context, apkUrl,
-                                "PhotoCraftExpress_${info.versionName}.apk"
-                            )
+                            var downloadError: String? = null
+                            val file = UpdateChecker.downloadApk(context, info) { downloadError = it }
                             downloadingUpdate = false
                             if (file == null) {
                                 Toast.makeText(
-                                    context, "Download failed.", Toast.LENGTH_SHORT
+                                    context, downloadError ?: "Download failed.", Toast.LENGTH_LONG
                                 ).show()
                             } else if (!UpdateChecker.installApk(context, file)) {
                                 Toast.makeText(
@@ -324,6 +351,11 @@ private fun AppRoot() {
                                     "Allow installing unknown apps, then tap Download again.",
                                     Toast.LENGTH_LONG
                                 ).show()
+                            } else {
+                                // Verified download handed to the system
+                                // installer: this asset is the new
+                                // installed baseline for patch detection.
+                                UpdateChecker.recordInstalled(context, info.fingerprint)
                             }
                             updateInfo = null
                         }
@@ -333,7 +365,14 @@ private fun AppRoot() {
             dismissButton = {
                 TextButton(
                     enabled = !downloadingUpdate,
-                    onClick = { updateInfo = null }
+                    onClick = {
+                        // Dismissal is per asset: silent checks stay
+                        // quiet for this exact asset; a newer version
+                        // or re-patched asset asks again, and a manual
+                        // check always shows it.
+                        UpdateChecker.recordDismissed(context, info.fingerprint)
+                        updateInfo = null
+                    }
                 ) { Text("Later") }
             }
         )

@@ -11,7 +11,7 @@ bottom tool carousel. All code and icons are original.
 I wanted that style of editor on my phone without a paywall, an account,
 or anything phoning home, so I built one.
 
-Latest version: **v0.2.9**.
+Latest version: **v0.2.10**.
 
 ## Download and install
 
@@ -48,8 +48,11 @@ than just a face, and Heal is a simple spot heal, not AI inpainting.
 No paywall, no sign-in, no cloud features, no ads. Editing happens
 entirely on your device. The only network use is the update check: the
 app checks GitHub Releases when it opens (and from a button in the About
-dialog), shows the notes for a newer version, and downloads the APK for
-the system installer if you tap Download. Nothing installs silently.
+dialog), shows the notes for a newer version — or a patched build
+re-uploaded under the same version — and downloads the APK for the
+system installer if you tap Download. The download is verified against
+GitHub's published size and SHA-256 digest first. Nothing installs
+silently.
 
 ## Release notes
 

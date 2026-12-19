@@ -1,0 +1,184 @@
+package com.shawnrodis.photocraftexpress
+
+import com.shawnrodis.photocraftexpress.ui.UpdateChecker
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * v0.2.10 tests: patch detection matching the desktop updater —
+ * fingerprint (name|size|updated_at|digest), per-asset dismissal,
+ * baseline handling, and verified downloads (size + SHA-256 vs
+ * GitHub's digest). Pure logic and temp files only.
+ */
+class UpdateCheckerTest {
+
+    private fun fp(version: String, size: Long = 100, updated: String = "2026-12-19T00:00:00Z", digest: String = "sha256:abc") =
+        UpdateChecker.assetFingerprint(UpdateChecker.expectedAssetName(version), size, updated, digest)
+
+    @Test
+    fun fingerprintFormatAndVersion() {
+        assertEquals(
+            "PhotoCraftExpress_v0.2.10.apk|100|2026-12-19T00:00:00Z|sha256:abc",
+            fp("0.2.10")
+        )
+        assertEquals("0.2.10", UpdateChecker.fingerprintVersion(fp("0.2.10")))
+        assertNull(UpdateChecker.fingerprintVersion(""))
+        assertNull(UpdateChecker.fingerprintVersion("other.apk|1|x|y"))
+    }
+
+    @Test
+    fun newerVersionAvailableUnlessDismissedSilently() {
+        val f = fp("0.2.11")
+        assertEquals(
+            UpdateChecker.Decision.AVAILABLE,
+            UpdateChecker.decision("0.2.10", "0.2.11", f, fp("0.2.10"), "", manual = false)
+        )
+        assertEquals(
+            UpdateChecker.Decision.DISMISSED,
+            UpdateChecker.decision("0.2.10", "0.2.11", f, fp("0.2.10"), f, manual = false)
+        )
+        // Manual checks always show it.
+        assertEquals(
+            UpdateChecker.Decision.AVAILABLE,
+            UpdateChecker.decision("0.2.10", "0.2.11", f, fp("0.2.10"), f, manual = true)
+        )
+        // A re-patched asset (different fingerprint) asks again.
+        val f2 = fp("0.2.11", size = 101)
+        assertEquals(
+            UpdateChecker.Decision.AVAILABLE,
+            UpdateChecker.decision("0.2.10", "0.2.11", f2, fp("0.2.10"), f, manual = false)
+        )
+    }
+
+    @Test
+    fun sameVersionDifferentFingerprintIsPatch() {
+        val installed = fp("0.2.10")
+        val patched = fp("0.2.10", size = 101, updated = "2026-12-20T00:00:00Z", digest = "sha256:def")
+        assertEquals(
+            UpdateChecker.Decision.PATCH_AVAILABLE,
+            UpdateChecker.decision("0.2.10", "0.2.10", patched, installed, "", manual = false)
+        )
+        assertEquals(
+            UpdateChecker.Decision.DISMISSED,
+            UpdateChecker.decision("0.2.10", "0.2.10", patched, installed, patched, manual = false)
+        )
+        assertEquals(
+            UpdateChecker.Decision.PATCH_AVAILABLE,
+            UpdateChecker.decision("0.2.10", "0.2.10", patched, installed, patched, manual = true)
+        )
+        assertEquals(
+            UpdateChecker.Decision.UP_TO_DATE,
+            UpdateChecker.decision("0.2.10", "0.2.10", installed, installed, "", manual = false)
+        )
+    }
+
+    @Test
+    fun neverDowngrades() {
+        assertEquals(
+            UpdateChecker.Decision.OLDER,
+            UpdateChecker.decision("0.2.10", "0.2.9", fp("0.2.9"), fp("0.2.10"), "", manual = true)
+        )
+        assertTrue(UpdateChecker.isNewer("v0.2.10", "0.2.9"))
+        assertFalse(UpdateChecker.isNewer("0.2.9", "0.2.10"))
+    }
+
+    @Test
+    fun baselineRules() {
+        // Never recorded, same version: baseline, no phantom patch.
+        assertTrue(UpdateChecker.needsBaseline("0.2.10", "0.2.10", ""))
+        // Recorded for another version (installed by hand): re-baseline.
+        assertTrue(UpdateChecker.needsBaseline("0.2.10", "0.2.10", fp("0.2.9")))
+        // Recorded for this version: keep it, patch can be detected.
+        assertFalse(UpdateChecker.needsBaseline("0.2.10", "0.2.10", fp("0.2.10")))
+        // Newer release pending: no baseline reset.
+        assertFalse(UpdateChecker.needsBaseline("0.2.10", "0.2.11", ""))
+        assertFalse(UpdateChecker.needsBaseline("0.2.10", "0.2.9", ""))
+    }
+
+    @Test
+    fun parseLatestPicksExactAssetWithFingerprintFields() {
+        val json = """
+            {"tag_name":"v0.2.10","body":"notes","assets":[
+              {"name":"PhotoCraftExpress_v0.2.9.apk","size":1,"updated_at":"x","digest":"sha256:old","browser_download_url":"https://example.invalid/old.apk"},
+              {"name":"PhotoCraftExpress_v0.2.10.apk","size":12345,"updated_at":"2026-12-19T01:02:03Z","digest":"sha256:beef","browser_download_url":"https://example.invalid/new.apk"},
+              {"name":"notes.txt","size":2,"updated_at":"x","digest":"","browser_download_url":"https://example.invalid/n.txt"}
+            ]}
+        """.trimIndent()
+        val info = UpdateChecker.parseLatest(json)
+        assertNotNull(info)
+        info!!
+        assertEquals("0.2.10", info.versionName)
+        assertEquals("PhotoCraftExpress_v0.2.10.apk", info.assetName)
+        assertEquals(12345L, info.assetSize)
+        assertEquals("2026-12-19T01:02:03Z", info.assetUpdatedAt)
+        assertEquals("sha256:beef", info.assetDigest)
+        assertEquals(
+            "PhotoCraftExpress_v0.2.10.apk|12345|2026-12-19T01:02:03Z|sha256:beef",
+            info.fingerprint
+        )
+        assertNull(UpdateChecker.parseLatest("not json"))
+        assertNull(UpdateChecker.parseLatest("{}"))
+    }
+
+    private fun tempApk(name: String, bytes: ByteArray): File {
+        val dir = createTempDir("pce-update-test")
+        return File(dir, name).apply { writeBytes(bytes) }
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    @Test
+    fun verifyDownloadAcceptsMatchingApk() {
+        val bytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(100) { it.toByte() }
+        val file = tempApk("PhotoCraftExpress_v0.2.10.apk", bytes)
+        val info = UpdateChecker.ReleaseInfo(
+            tag = "v0.2.10", versionName = "0.2.10", notes = "",
+            apkUrl = "https://example.invalid/x.apk",
+            assetName = "PhotoCraftExpress_v0.2.10.apk",
+            assetSize = bytes.size.toLong(),
+            assetUpdatedAt = "2026-12-19T00:00:00Z",
+            assetDigest = "sha256:${sha256(bytes)}"
+        )
+        assertNull(UpdateChecker.verifyDownload(file, info))
+        // No digest published: size + header still verified, passes.
+        assertNull(UpdateChecker.verifyDownload(file, info.copy(assetDigest = "")))
+    }
+
+    @Test
+    fun verifyDownloadRejectsMismatch() {
+        val bytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(100) { it.toByte() }
+        val file = tempApk("PhotoCraftExpress_v0.2.10.apk", bytes)
+        val info = UpdateChecker.ReleaseInfo(
+            tag = "v0.2.10", versionName = "0.2.10", notes = "",
+            apkUrl = "https://example.invalid/x.apk",
+            assetName = "PhotoCraftExpress_v0.2.10.apk",
+            assetSize = bytes.size.toLong(),
+            assetUpdatedAt = "2026-12-19T00:00:00Z",
+            assetDigest = "sha256:${sha256(bytes)}"
+        )
+        // Tampered digest.
+        assertNotNull(UpdateChecker.verifyDownload(file, info.copy(assetDigest = "sha256:0000")))
+        // Wrong size.
+        assertNotNull(UpdateChecker.verifyDownload(file, info.copy(assetSize = 999)))
+        // Wrong file name.
+        val renamed = tempApk("evil.apk", bytes)
+        assertNotNull(UpdateChecker.verifyDownload(renamed, info))
+        // Error page instead of an APK.
+        val html = "<html>not found</html>".toByteArray()
+        val page = tempApk("PhotoCraftExpress_v0.2.10.apk", html)
+        assertNotNull(
+            UpdateChecker.verifyDownload(
+                page,
+                info.copy(assetSize = html.size.toLong(), assetDigest = "sha256:${sha256(html)}")
+            )
+        )
+    }
+}

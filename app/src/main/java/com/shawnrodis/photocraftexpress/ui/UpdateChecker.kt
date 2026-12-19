@@ -12,28 +12,67 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 /**
- * In-app updates, following the Toolbox pattern: the app checks GitHub
- * Releases every time it opens; the About dialog also has a manual
- * "Check for updates" and "Reinstall / patch" (installs the latest
- * release over this copy, even the same version; never downgrades). A newer release shows its notes with a
- * Download button; the APK is downloaded to cache and handed to the
- * system installer. Nothing ever installs silently — the user always taps
- * Download, then taps Install in the system prompt. (The first true
- * one-tap update requires the app to already be installed from a GitHub
- * release, so the signature matches.)
+ * In-app updates: the app checks GitHub Releases every time it opens;
+ * the About dialog also has a manual "Check for updates" and
+ * "Reinstall / patch" (installs the latest release over this copy,
+ * even the same version; never downgrades).
+ *
+ * Patch detection (v0.2.10, matching the desktop apps): the check
+ * compares the latest release version AND the fingerprint
+ * (name|size|updated_at|digest) of its APK asset against the asset
+ * this install came from, so a same-version patched build re-uploaded
+ * under the same version number is offered too. Dismissing is per
+ * asset fingerprint: that exact asset stays quiet on silent (launch)
+ * checks, a newer version or a re-patched asset asks again, and a
+ * manual check always shows it. Downloads are verified before
+ * anything runs them: exact asset name, exact size (when known), APK
+ * (zip) header, and SHA-256 against GitHub's published digest (when
+ * present).
+ *
+ * Nothing ever installs silently — the user always taps Download,
+ * then taps Install in the system prompt.
  */
 object UpdateChecker {
 
     const val REPO = "shawnrodis/PhotoCraftExpress"
 
+    private const val PREFS = "photocraft_express"
+    private const val KEY_INSTALLED_FINGERPRINT = "update_installed_fingerprint"
+    private const val KEY_DISMISSED_FINGERPRINT = "update_dismissed_fingerprint"
+
     data class ReleaseInfo(
         val tag: String,
         val versionName: String,
         val notes: String,
-        val apkUrl: String?
-    )
+        val apkUrl: String?,
+        val assetName: String = "",
+        val assetSize: Long = 0,
+        val assetUpdatedAt: String = "",
+        val assetDigest: String = ""
+    ) {
+        /** name|size|updated_at|digest of the release APK asset. */
+        val fingerprint: String
+            get() = assetFingerprint(assetName, assetSize, assetUpdatedAt, assetDigest)
+    }
+
+    enum class Decision { AVAILABLE, PATCH_AVAILABLE, DISMISSED, UP_TO_DATE, OLDER }
+
+    fun assetFingerprint(name: String, size: Long, updatedAt: String, digest: String): String =
+        "$name|$size|$updatedAt|$digest"
+
+    /** The APK asset name for a version — exact match, like desktop. */
+    fun expectedAssetName(version: String): String = "PhotoCraftExpress_v$version.apk"
+
+    /** Version embedded in a fingerprint's asset name, if it is ours. */
+    fun fingerprintVersion(fingerprint: String): String? {
+        val name = fingerprint.substringBefore("|")
+        if (!name.startsWith("PhotoCraftExpress_v") || !name.endsWith(".apk")) return null
+        val v = name.removePrefix("PhotoCraftExpress_v").removeSuffix(".apk")
+        return v.ifEmpty { null }
+    }
 
     /** "v0.2.0" -> [0, 2, 0]; tolerates missing parts and suffixes. */
     fun parseVersion(tag: String): List<Int> {
@@ -42,17 +81,99 @@ object UpdateChecker {
         return clean.split(".").map { it.toIntOrNull() ?: 0 }
     }
 
-    /** True when [latest] is strictly newer than [current]. */
-    fun isNewer(latest: String, current: String): Boolean {
-        val l = parseVersion(latest)
-        val c = parseVersion(current)
-        val n = maxOf(l.size, c.size)
-        for (i in 0 until n) {
-            val lv = l.getOrElse(i) { 0 }
-            val cv = c.getOrElse(i) { 0 }
-            if (lv != cv) return lv > cv
+    private fun compareVersions(a: String, b: String): Int {
+        val av = parseVersion(a)
+        val bv = parseVersion(b)
+        for (i in 0 until maxOf(av.size, bv.size)) {
+            val x = av.getOrElse(i) { 0 }
+            val y = bv.getOrElse(i) { 0 }
+            if (x != y) return x.compareTo(y)
         }
-        return false
+        return 0
+    }
+
+    /** True when [latest] is strictly newer than [current]. */
+    fun isNewer(latest: String, current: String): Boolean =
+        compareVersions(latest, current) > 0
+
+    /**
+     * True when the recorded installed fingerprint cannot describe the
+     * running build (never recorded, or recorded for another version —
+     * e.g. the update was installed by hand), so the current release
+     * asset becomes the new baseline instead of a phantom "patch".
+     */
+    fun needsBaseline(current: String, latest: String, installedFingerprint: String): Boolean {
+        if (compareVersions(current, latest) != 0) return false
+        val v = fingerprintVersion(installedFingerprint) ?: return true
+        return compareVersions(v, current) != 0
+    }
+
+    /**
+     * Pure decision. Never offers a downgrade. Silent checks respect a
+     * per-asset dismissal; manual checks ignore it.
+     */
+    fun decision(
+        current: String,
+        latest: String,
+        fingerprint: String,
+        installedFingerprint: String,
+        dismissedFingerprint: String,
+        manual: Boolean
+    ): Decision {
+        val dismissed = !manual && fingerprint.isNotEmpty() &&
+            dismissedFingerprint == fingerprint
+        val cmp = compareVersions(latest, current)
+        return when {
+            cmp > 0 -> if (dismissed) Decision.DISMISSED else Decision.AVAILABLE
+            cmp < 0 -> Decision.OLDER
+            installedFingerprint.isNotEmpty() && installedFingerprint != fingerprint ->
+                if (dismissed) Decision.DISMISSED else Decision.PATCH_AVAILABLE
+            else -> Decision.UP_TO_DATE
+        }
+    }
+
+    // --- Persisted update state (installed / dismissed fingerprint) ---
+
+    fun installedFingerprint(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_INSTALLED_FINGERPRINT, "") ?: ""
+
+    fun dismissedFingerprint(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_DISMISSED_FINGERPRINT, "") ?: ""
+
+    fun recordInstalled(context: Context, fingerprint: String) {
+        if (fingerprint.isEmpty()) return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_INSTALLED_FINGERPRINT, fingerprint).apply()
+    }
+
+    fun recordDismissed(context: Context, fingerprint: String) {
+        if (fingerprint.isEmpty()) return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_DISMISSED_FINGERPRINT, fingerprint).apply()
+    }
+
+    /**
+     * Applies the baseline rule for [latest] against the running
+     * [currentVersion], then returns the decision for this check.
+     */
+    fun decide(context: Context, currentVersion: String, latest: ReleaseInfo, manual: Boolean): Decision {
+        var installed = installedFingerprint(context)
+        if (needsBaseline(currentVersion, latest.versionName, installed)) {
+            // First check with patch detection (or installed by hand):
+            // this build is the baseline; only a later re-upload counts.
+            installed = latest.fingerprint
+            recordInstalled(context, installed)
+        }
+        return decision(
+            current = currentVersion,
+            latest = latest.versionName,
+            fingerprint = latest.fingerprint,
+            installedFingerprint = installed,
+            dismissedFingerprint = dismissedFingerprint(context),
+            manual = manual
+        )
     }
 
     /** Parses a GitHub "latest release" JSON body. Null on bad input. */
@@ -61,23 +182,38 @@ object UpdateChecker {
             val obj = JSONObject(json)
             val tag = obj.optString("tag_name", "")
             if (tag.isEmpty()) return null
+            val version = tag.removePrefix("v")
+            val want = expectedAssetName(version)
             var apkUrl: String? = null
+            var assetName = ""
+            var assetSize = 0L
+            var assetUpdatedAt = ""
+            var assetDigest = ""
             val assets = obj.optJSONArray("assets")
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val a = assets.getJSONObject(i)
-                    val name = a.optString("name", "")
-                    if (name.endsWith(".apk")) {
+                    // Exact asset name for this release, same strictness
+                    // as the desktop updater.
+                    if (a.optString("name", "") == want) {
                         apkUrl = a.optString("browser_download_url", null)
+                        assetName = want
+                        assetSize = a.optLong("size", 0)
+                        assetUpdatedAt = a.optString("updated_at", "")
+                        assetDigest = a.optString("digest", "")
                         break
                     }
                 }
             }
             ReleaseInfo(
                 tag = tag,
-                versionName = tag.removePrefix("v"),
+                versionName = version,
                 notes = obj.optString("body", ""),
-                apkUrl = apkUrl
+                apkUrl = apkUrl,
+                assetName = assetName,
+                assetSize = assetSize,
+                assetUpdatedAt = assetUpdatedAt,
+                assetDigest = assetDigest
             )
         } catch (e: Exception) {
             null
@@ -102,25 +238,91 @@ object UpdateChecker {
         }
     }
 
-    /** Downloads the release APK into cache/updates/. Null on failure. */
-    suspend fun downloadApk(context: Context, url: String, fileName: String): File? =
-        withContext(Dispatchers.IO) {
-            try {
-                val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-                val file = File(dir, fileName)
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.connectTimeout = 20000
-                conn.readTimeout = 60000
-                if (conn.responseCode != 200) return@withContext null
-                conn.inputStream.use { input ->
-                    FileOutputStream(file).use { output -> input.copyTo(output) }
-                }
-                conn.disconnect()
-                file
-            } catch (e: Exception) {
-                null
+    fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
             }
         }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Verifies a downloaded APK before anything runs it: exact asset
+     * name, APK (zip) header, exact size (when known), and SHA-256
+     * against GitHub's published digest (when present). Null when OK,
+     * otherwise a short reason. A redirect/error page or a
+     * truncated/tampered file must never reach the installer.
+     */
+    fun verifyDownload(file: File, info: ReleaseInfo): String? {
+        if (info.assetName.isNotEmpty() && file.name != info.assetName) {
+            return "Downloaded file name does not match the expected update file."
+        }
+        if (!file.isFile || file.length() < 4) {
+            return "Downloaded file is missing or too small."
+        }
+        val header = ByteArray(4)
+        file.inputStream().use { it.read(header) }
+        // APKs are zip archives: local file header "PK\x03\x04".
+        if (header[0] != 'P'.code.toByte() || header[1] != 'K'.code.toByte() ||
+            header[2] != 3.toByte() || header[3] != 4.toByte()
+        ) {
+            return "Downloaded file is not an APK."
+        }
+        if (info.assetSize > 0 && file.length() != info.assetSize) {
+            return "Downloaded APK size does not match the release asset."
+        }
+        val wantSha = info.assetDigest.trim().removePrefix("sha256:")
+        if (wantSha.isNotEmpty() && !sha256Hex(file).equals(wantSha, ignoreCase = true)) {
+            return "Downloaded APK SHA-256 does not match GitHub's digest."
+        }
+        return null
+    }
+
+    /**
+     * Downloads the release APK into cache/updates/ and verifies it.
+     * Returns the file on success; null on failure (a file that fails
+     * verification is deleted). [onError] gets a short reason.
+     */
+    suspend fun downloadApk(
+        context: Context,
+        info: ReleaseInfo,
+        onError: (String) -> Unit = {}
+    ): File? = withContext(Dispatchers.IO) {
+        val url = info.apkUrl ?: run {
+            onError("This release has no APK attached.")
+            return@withContext null
+        }
+        try {
+            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+            val file = File(dir, info.assetName.ifEmpty { expectedAssetName(info.versionName) })
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 20000
+            conn.readTimeout = 60000
+            if (conn.responseCode != 200) {
+                onError("Download failed.")
+                return@withContext null
+            }
+            conn.inputStream.use { input ->
+                FileOutputStream(file).use { output -> input.copyTo(output) }
+            }
+            conn.disconnect()
+            val problem = verifyDownload(file, info)
+            if (problem != null) {
+                file.delete()
+                onError(problem)
+                return@withContext null
+            }
+            file
+        } catch (e: Exception) {
+            onError("Download failed.")
+            null
+        }
+    }
 
     /**
      * Hands [apkFile] to the system installer. If the app may not install

@@ -12,8 +12,8 @@ android {
         applicationId = "com.shawnrodis.photocraftexpress"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.2.9"
+        versionCode = 13
+        versionName = "0.2.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -113,4 +113,6 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for unit tests (the Android stub jar throws).
+    testImplementation("org.json:json:20240303")
 }
