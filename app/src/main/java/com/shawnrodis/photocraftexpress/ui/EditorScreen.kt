@@ -107,7 +107,10 @@ import com.shawnrodis.photocraftexpress.engine.cropHandleAt
 import com.shawnrodis.photocraftexpress.engine.fitFrame
 import com.shawnrodis.photocraftexpress.engine.originalPixelRatio
 import com.shawnrodis.photocraftexpress.engine.fractionToNorm
+import com.shawnrodis.photocraftexpress.engine.BrushKind
+import com.shawnrodis.photocraftexpress.engine.CustomLook
 import com.shawnrodis.photocraftexpress.engine.DrawStroke
+import com.shawnrodis.photocraftexpress.engine.LayerRaster
 import com.shawnrodis.photocraftexpress.engine.EditHistory
 import com.shawnrodis.photocraftexpress.engine.EditState
 import com.shawnrodis.photocraftexpress.engine.ExportSize
@@ -206,16 +209,44 @@ fun EditorScreen(
     var adjustTab by remember { mutableStateOf(AdjustTab.ADJUSTMENTS) }
     var cropTab by remember { mutableStateOf(CropTab.ASPECT) }
     var aspectSel by remember { mutableStateOf<AspectSel>(AspectSel.Original) }
+    val deviceConfig = androidx.compose.ui.platform.LocalConfiguration.current
+    val deviceRatio = if (deviceConfig.screenHeightDp > 0) {
+        deviceConfig.screenWidthDp.toFloat() / deviceConfig.screenHeightDp
+    } else {
+        9f / 16f
+    }
     var textTab by remember { mutableStateOf(TextTab.STYLES) }
     var borderTab by remember { mutableStateOf(BorderTab.BASIC) }
     var insertMode by remember { mutableStateOf(InsertMode.PHOTO) }
     var eyesMode by remember { mutableStateOf(EyesMode.ENHANCE) }
     var reshapeMode by remember { mutableStateOf(WarpMath.BrushMode.PUSH) }
     var reshapeBrush by remember { mutableStateOf(0.12f) }
+    var healMode by remember { mutableStateOf(HealMode.BLEMISH) }
     var healBrush by remember { mutableStateOf(0.05f) }
+    var healStrength by remember { mutableStateOf(1f) }
+    var drawKind by remember { mutableStateOf(BrushKind.PEN) }
+    var drawErasing by remember { mutableStateOf(false) }
     var drawColor by remember { mutableStateOf(-0x1) }
     var drawWidth by remember { mutableStateOf(0.02f) }
     var drawOpacity by remember { mutableStateOf(1f) }
+    var drawSoftness by remember { mutableStateOf(0f) }
+    var eraserPoints by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
+    // Custom Looks (My Looks), persisted on-device.
+    var customLooks by remember {
+        mutableStateOf(
+            context.getSharedPreferences("photocraft_express", android.content.Context.MODE_PRIVATE)
+                .getStringSet("custom_looks", emptySet())
+                ?.mapNotNull { CustomLook.decode(it) }
+                ?.sortedBy { it.name }
+                ?: emptyList()
+        )
+    }
+    fun saveCustomLooks() {
+        context.getSharedPreferences("photocraft_express", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet("custom_looks", customLooks.map { it.encode() }.toSet())
+            .apply()
+    }
     var insertBrush by remember { mutableStateOf(0.06f) }
     var eyeBrush by remember { mutableStateOf(0.04f) }
     var stickerKind by remember { mutableStateOf(StickerKind.STAR) }
@@ -571,7 +602,7 @@ fun EditorScreen(
         when (tool) {
             EditorTool.Heal -> {
                 commitDirect(
-                    cur.copy(healSpots = cur.healSpots + HealMath.HealSpot(x, y, healBrush))
+                    cur.copy(healSpots = cur.healSpots + HealMath.HealSpot(x, y, healBrush, healStrength))
                 )
             }
             EditorTool.Eyes -> {
@@ -617,13 +648,37 @@ fun EditorScreen(
         dragOps = emptyList()
         dragLast = x to y
         when (tool) {
-            EditorTool.Draw -> {
-                draftTo(
-                    cur.copy(
-                        drawStrokes = cur.drawStrokes +
-                            DrawStroke(listOf(x to y), drawColor, drawWidth, drawOpacity)
+            EditorTool.Heal -> {
+                if (healMode == HealMode.BRUSH) {
+                    draftTo(
+                        cur.copy(
+                            healSpots = cur.healSpots +
+                                HealMath.HealSpot(x, y, healBrush, healStrength)
+                        )
                     )
-                )
+                }
+            }
+            EditorTool.Draw -> {
+                if (drawErasing) {
+                    eraserPoints = listOf(x to y)
+                    draftTo(
+                        cur.copy(
+                            drawStrokes = LayerRaster.eraseStrokes(
+                                cur.drawStrokes, eraserPoints, drawWidth
+                            )
+                        )
+                    )
+                } else {
+                    draftTo(
+                        cur.copy(
+                            drawStrokes = cur.drawStrokes +
+                                DrawStroke(
+                                    listOf(x to y), drawColor, drawWidth, drawOpacity,
+                                    drawKind, drawSoftness
+                                )
+                        )
+                    )
+                }
             }
             EditorTool.InsertObjects -> {
                 if (insertMode == InsertMode.BRUSH) {
@@ -663,7 +718,30 @@ fun EditorScreen(
     fun onCanvasDrag(x: Float, y: Float) {
         val base = dragBase ?: return
         when (tool) {
+            EditorTool.Heal -> {
+                if (healMode == HealMode.BRUSH) {
+                    val (lx, ly) = dragLast
+                    val dabs = HealMath.strokeSpots(
+                        listOf(lx to ly, x to y), healBrush, healStrength
+                    ).drop(1)
+                    if (dabs.isNotEmpty()) {
+                        draftTo(cur.copy(healSpots = cur.healSpots + dabs))
+                    }
+                    dragLast = x to y
+                }
+            }
             EditorTool.Draw -> {
+                if (drawErasing) {
+                    eraserPoints = eraserPoints + (x to y)
+                    draftTo(
+                        base.copy(
+                            drawStrokes = LayerRaster.eraseStrokes(
+                                base.drawStrokes, eraserPoints, drawWidth
+                            )
+                        )
+                    )
+                    return
+                }
                 val strokes = cur.drawStrokes
                 if (strokes.isEmpty()) return
                 val last = strokes.last()
@@ -779,6 +857,7 @@ fun EditorScreen(
                 sourceBitmap.width, sourceBitmap.height, cur.rotation
             ).takeIf { it > 0f } ?: return null
             AspectSel.Free -> return null
+            AspectSel.Device -> deviceRatio
         }
         if (canvasSize.width <= 0 || canvasSize.height <= 0) return ratio
         val fit = fitFrame(
@@ -895,6 +974,9 @@ fun EditorScreen(
             AspectSel.Free -> cur.crop
             is AspectSel.Fixed -> CropGeometry.rectWithAspect(
                 cur.crop, sel.ratio, frameW / frameH
+            )
+            AspectSel.Device -> CropGeometry.rectWithAspect(
+                cur.crop, deviceRatio, frameW / frameH
             )
         }
         commitDirect(cur.copy(crop = CropGeometry.clampRect(newCrop)))
@@ -1168,7 +1250,20 @@ fun EditorScreen(
                     intensity = cur.lookIntensity,
                     onSelectLook = { commitDirect(cur.copy(lookId = it)) },
                     onIntensityDraft = { draftTo(cur.copy(lookIntensity = it)) },
-                    onIntensityCommit = { commitDraft() }
+                    onIntensityCommit = { commitDraft() },
+                    customLooks = customLooks,
+                    onSaveCustomLook = { name ->
+                        val look = CustomLook(name, cur.adj)
+                        customLooks = customLooks.filter { it.name != name } + look
+                        saveCustomLooks()
+                    },
+                    onApplyCustomLook = { look ->
+                        commitDirect(cur.copy(adj = look.adj))
+                    },
+                    onDeleteCustomLook = { look ->
+                        customLooks = customLooks.filter { it.name != look.name }
+                        saveCustomLooks()
+                    }
                 )
                 EditorTool.Adjustments -> AdjustmentsPanel(
                     adj = cur.adj,
@@ -1191,7 +1286,11 @@ fun EditorScreen(
                     maskThumbs = maskThumbs
                 )
                 EditorTool.Heal -> Box(Modifier.verticalScroll(rememberScrollState())) {
-                    HealPanel(brushSize = healBrush, onBrushSize = { healBrush = it })
+                    HealPanel(
+                        mode = healMode, onMode = { healMode = it },
+                        brushSize = healBrush, onBrushSize = { healBrush = it },
+                        strength = healStrength, onStrength = { healStrength = it }
+                    )
                 }
                 EditorTool.Crop -> Box(Modifier.verticalScroll(rememberScrollState())) {
                     CropPanel(
@@ -1276,12 +1375,16 @@ fun EditorScreen(
                 }
                 EditorTool.Draw -> Box(Modifier.verticalScroll(rememberScrollState())) {
                     DrawPanel(
+                        kind = drawKind, erasing = drawErasing,
+                        onKind = { drawKind = it }, onErasing = { drawErasing = it },
                         color = drawColor,
                         width = drawWidth,
                         opacity = drawOpacity,
+                        softness = drawSoftness,
                         onColor = { drawColor = it },
                         onWidth = { drawWidth = it },
-                        onOpacity = { drawOpacity = it }
+                        onOpacity = { drawOpacity = it },
+                        onSoftness = { drawSoftness = it }
                     )
                 }
                 EditorTool.Background -> Box(Modifier.verticalScroll(rememberScrollState())) {

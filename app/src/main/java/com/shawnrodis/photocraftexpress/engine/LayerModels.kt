@@ -92,12 +92,20 @@ data class FaceAdjust(
             noseWidth == 0f && eyeSize == 0f && contour == 0f
 }
 
+/**
+ * Doodle brush presets (v0.2.10, matching the Nov 2026 Express Draw
+ * flow: pick a preset or tune your own brush). All on-device raster.
+ */
+enum class BrushKind { PEN, MARKER, NEON, CHALK }
+
 /** One freehand Draw stroke: normalized points + brush attributes. */
 data class DrawStroke(
     val points: List<Pair<Float, Float>>,
     val color: Int, // ARGB
     val width: Float, // normalized (fraction of image width)
-    val opacity: Float // 0..1
+    val opacity: Float, // 0..1
+    val kind: BrushKind = BrushKind.PEN,
+    val softness: Float = 0f // 0 = hard edge, 1 = feathered
 )
 
 /** Text layer. Size is text height as a fraction of image height. */
@@ -113,8 +121,12 @@ data class TextItem(
     val bold: Boolean = false,
     val italic: Boolean = false,
     val strokeWidth: Float = 0f, // fraction of text height, 0 = none
-    val strokeColor: Int = -0x1000000 // black
+    val strokeColor: Int = -0x1000000, // black
+    val alignment: TextAlignment = TextAlignment.CENTER,
+    val opacity: Float = 1f // 0..1
 )
+
+enum class TextAlignment { LEFT, CENTER, RIGHT }
 
 /** Built-in sticker kinds, drawn as vector paths at composite time. */
 enum class StickerKind { STAR, HEART, ARROW, CIRCLE, SQUARE, TRIANGLE, SPARKLE, SMILEY }
@@ -234,7 +246,10 @@ object LayerRaster {
         )
     }
 
-    private fun dot(img: IntArray, w: Int, h: Int, cx: Float, cy: Float, rad: Float, color: Int, alpha: Float) {
+    private fun dot(
+        img: IntArray, w: Int, h: Int, cx: Float, cy: Float, rad: Float,
+        color: Int, alpha: Float, softness: Float = 0f
+    ) {
         val r0 = (cx - rad).toInt().coerceAtLeast(0)
         val r1 = (cx + rad).toInt().coerceAtMost(w - 1)
         val c0 = (cy - rad).toInt().coerceAtLeast(0)
@@ -243,41 +258,122 @@ object LayerRaster {
             for (x in r0..r1) {
                 val d = sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy))
                 if (d > rad) continue
-                val fall = 1f - (d / rad) * (d / rad) * 0.35f
+                val t = d / rad
+                val hard = 1f - t * t * 0.35f
+                val soft = (1f - t) * (1f - t)
+                val fall = hard + (soft - hard) * softness.coerceIn(0f, 1f)
                 val i = y * w + x
                 img[i] = blend(img[i], color, alpha * fall)
             }
         }
     }
 
-    /** Draws freehand strokes (round caps, interpolated between points). */
+    /**
+     * Draws freehand doodle strokes (round caps, interpolated between
+     * points). Presets: Pen = hard round brush, Marker = wide soft
+     * translucent, Neon = glowing halo + bright core, Chalk =
+     * deterministic speckle. Softness feathers any preset's edge.
+     */
     fun drawStrokes(img: IntArray, w: Int, h: Int, strokes: List<DrawStroke>): IntArray {
         if (strokes.isEmpty()) return img
         val out = img.copyOf()
         for (s in strokes) {
-            val rad = max(1f, s.width * w / 2f)
-            val pts = s.points
-            if (pts.isEmpty()) continue
-            if (pts.size == 1) {
-                dot(out, w, h, pts[0].first * w, pts[0].second * h, rad, s.color, s.opacity)
-                continue
+            if (s.points.isEmpty()) continue
+            // (radius scale, alpha scale, softness) passes per preset.
+            val passes = when (s.kind) {
+                BrushKind.PEN -> listOf(Triple(1f, 1f, s.softness))
+                BrushKind.MARKER -> listOf(Triple(1.6f, 0.55f, maxOf(s.softness, 0.7f)))
+                BrushKind.NEON -> listOf(
+                    Triple(2.4f, 0.35f, 1f),
+                    Triple(1.5f, 0.45f, 0.8f),
+                    Triple(1f, 1f, s.softness)
+                )
+                BrushKind.CHALK -> listOf(Triple(1.15f, 0.9f, maxOf(s.softness, 0.4f)))
             }
-            for (k in 0 until pts.size - 1) {
-                val (x0, y0) = pts[k]
-                val (x1, y1) = pts[k + 1]
-                val steps = max(1, (sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) * w / (rad * 0.5f)).toInt())
-                for (t in 0..steps) {
-                    val f = t.toFloat() / steps
-                    dot(
-                        out, w, h,
-                        (x0 + (x1 - x0) * f) * w,
-                        (y0 + (y1 - y0) * f) * h,
-                        rad, s.color, s.opacity
-                    )
+            for ((radScale, alphaScale, soft) in passes) {
+                val rad = max(1f, s.width * w / 2f * radScale)
+                val alpha = (s.opacity * alphaScale).coerceIn(0f, 1f)
+                val pts = s.points
+                if (pts.size == 1) {
+                    stamp(out, w, h, pts[0].first * w, pts[0].second * h, rad, s, alpha, soft)
+                    continue
+                }
+                for (k in 0 until pts.size - 1) {
+                    val (x0, y0) = pts[k]
+                    val (x1, y1) = pts[k + 1]
+                    val steps = max(1, (sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) * w / (rad * 0.5f)).toInt())
+                    for (t in 0..steps) {
+                        val f = t.toFloat() / steps
+                        stamp(
+                            out, w, h,
+                            (x0 + (x1 - x0) * f) * w,
+                            (y0 + (y1 - y0) * f) * h,
+                            rad, s, alpha, soft
+                        )
+                    }
                 }
             }
         }
         return out
+    }
+
+    private fun stamp(
+        img: IntArray, w: Int, h: Int, cx: Float, cy: Float, rad: Float,
+        s: DrawStroke, alpha: Float, softness: Float
+    ) {
+        if (s.kind == BrushKind.CHALK) {
+            // Deterministic grain: the same stroke always speckles the
+            // same way, at preview and export resolutions alike.
+            val grain = hash01(cx.toInt(), cy.toInt())
+            if (grain < 0.35f) return
+            dot(img, w, h, cx, cy, rad, s.color, alpha * (0.45f + 0.55f * grain), softness)
+        } else {
+            dot(img, w, h, cx, cy, rad, s.color, alpha, softness)
+        }
+    }
+
+    private fun hash01(x: Int, y: Int): Float {
+        var v = x * 374761393 + y * 668265263
+        v = (v xor (v shr 13)) * 1274126177
+        v = v xor (v shr 16)
+        return (v and 0xFFFF) / 65535f
+    }
+
+    /**
+     * Doodle eraser: drops strokes touched by the eraser path (any
+     * stroke point within [radius], normalized). Other edits untouched.
+     */
+    fun eraseStrokes(
+        strokes: List<DrawStroke>,
+        eraserPoints: List<Pair<Float, Float>>,
+        radius: Float
+    ): List<DrawStroke> {
+        if (strokes.isEmpty() || eraserPoints.isEmpty()) return strokes
+        return strokes.filter { stroke ->
+            eraserPoints.none { (ex, ey) ->
+                if (stroke.points.size == 1) {
+                    val dx = stroke.points[0].first - ex
+                    val dy = stroke.points[0].second - ey
+                    dx * dx + dy * dy <= radius * radius
+                } else {
+                    stroke.points.zipWithNext().any { (a, b) ->
+                        segmentDistance(ex, ey, a.first, a.second, b.first, b.second) <= radius
+                    }
+                }
+            }
+        }
+    }
+
+    private fun segmentDistance(
+        px: Float, py: Float, x0: Float, y0: Float, x1: Float, y1: Float
+    ): Float {
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val len2 = dx * dx + dy * dy
+        val t = if (len2 == 0f) 0f else (((px - x0) * dx + (py - y0) * dy) / len2).coerceIn(0f, 1f)
+        val cx = x0 + t * dx
+        val cy = y0 + t * dy
+        return sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy))
     }
 
     /**

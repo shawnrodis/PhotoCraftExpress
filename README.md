@@ -24,18 +24,23 @@ or file manager the first time. There is no Play Store listing.
 
 - **Looks:** 87 presets in 13 categories (Normal, HDR, Black & White,
   Portrait, Matte, Nature, Warm, Duo Tone, and more), each with a live
-  thumbnail from your photo and a 0 to 100 intensity slider.
+  thumbnail from your photo and a 0 to 100 intensity slider. Save your
+  own adjustments as a named Look under My Looks.
 - **Adjustments:** 18 adjustments (exposure, contrast, temperature,
   vibrance, clarity, dehaze, grain, noise reduction, and others) plus
   Split Tone, Color Mix (8 channels), Blur, and Vignette. Sliders preview
   live while you drag and commit once when you let go. Subject and
   Background masks use on-device person segmentation.
-- **Crop:** aspect ratios including social sizes, rotate, flip, free crop
+- **Crop:** aspect ratios including Device and social sizes, rotate, flip, free crop
   with corner and edge handles, pinch zoom while cropping, and a
   Transform tab for perspective correction.
-- **More tools:** spot Heal, Smooth, Face, Reshape, Makeup, Draw,
+- **More tools:** Heal (tap a blemish, or scrub with the heal brush),
+  Smooth, Face, Reshape, Makeup, Draw (doodle presets — Pen, Marker,
+  Neon, Chalk — plus a custom brush and eraser),
   Background blur/replace, Insert Objects, Overlays, Text, Stickers,
   Borders, and red/pet eye correction. Undo and redo cover everything.
+- **Collage:** combine up to 9 photos in Grid, Rows or Columns layouts
+  with spacing and background colour, then save or share.
 - **Export:** JPEG or PNG at original or reduced size, save to gallery,
   share, set as wallpaper, or print.
 

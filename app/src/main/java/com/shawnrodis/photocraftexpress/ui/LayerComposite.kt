@@ -131,7 +131,12 @@ object LayerComposite {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create(family, style)
             this.textSize = textSize
-            textAlign = Paint.Align.CENTER
+            textAlign = when (item.alignment) {
+                com.shawnrodis.photocraftexpress.engine.TextAlignment.LEFT -> Paint.Align.LEFT
+                com.shawnrodis.photocraftexpress.engine.TextAlignment.RIGHT -> Paint.Align.RIGHT
+                com.shawnrodis.photocraftexpress.engine.TextAlignment.CENTER -> Paint.Align.CENTER
+            }
+            alpha = (item.opacity.coerceIn(0f, 1f) * 255).toInt()
         }
         val cx = item.x * w
         val cy = item.y * h
@@ -141,10 +146,12 @@ object LayerComposite {
             paint.strokeWidth = item.strokeWidth * textSize
             paint.strokeJoin = Paint.Join.ROUND
             paint.color = item.strokeColor
+            paint.alpha = (item.opacity.coerceIn(0f, 1f) * 255).toInt()
             canvas.drawText(item.text, cx, cy + textSize * 0.35f, paint)
         }
         paint.style = Paint.Style.FILL
         paint.color = item.color
+        paint.alpha = (item.opacity.coerceIn(0f, 1f) * 255).toInt()
         canvas.drawText(item.text, cx, cy + textSize * 0.35f, paint)
     }
 

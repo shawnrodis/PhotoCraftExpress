@@ -44,6 +44,7 @@ import com.shawnrodis.photocraftexpress.engine.PixelImage
 import com.shawnrodis.photocraftexpress.ui.Accent
 import com.shawnrodis.photocraftexpress.ui.AppBg
 import com.shawnrodis.photocraftexpress.ui.BitmapBridge
+import com.shawnrodis.photocraftexpress.ui.CollageScreen
 import com.shawnrodis.photocraftexpress.ui.EditorScreen
 import com.shawnrodis.photocraftexpress.ui.HomeScreen
 import com.shawnrodis.photocraftexpress.ui.PhotoItem
@@ -244,6 +245,11 @@ private fun AppRoot() {
         ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) openPhoto(uri) }
 
+    var collageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    val collagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(9)
+    ) { uris -> if (uris.isNotEmpty()) collageUris = uris }
+
     LaunchedEffect(editingUri) {
         val uri = editingUri ?: return@LaunchedEffect
         editorSource = withContext(Dispatchers.IO) {
@@ -252,6 +258,13 @@ private fun AppRoot() {
     }
 
     when {
+        collageUris.isNotEmpty() -> {
+            CollageScreen(
+                uris = collageUris,
+                onBack = { collageUris = emptyList() }
+            )
+        }
+
         editingUri != null && editorSource != null -> {
             val uri = editingUri!!
             EditorScreen(
@@ -284,6 +297,9 @@ private fun AppRoot() {
             onRequestPermission = { permissionLauncher.launch(mediaPermission()) },
             onPickPhoto = {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onPickCollage = {
+                collagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             onOpenPhoto = { openPhoto(it) },
             onCheckForUpdates = { manualUpdateCheck() },

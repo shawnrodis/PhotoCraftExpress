@@ -39,6 +39,7 @@ import com.shawnrodis.photocraftexpress.engine.BackgroundFx
 import com.shawnrodis.photocraftexpress.engine.BackgroundMode
 import com.shawnrodis.photocraftexpress.engine.BorderFx
 import com.shawnrodis.photocraftexpress.engine.BorderKind
+import com.shawnrodis.photocraftexpress.engine.BrushKind
 import com.shawnrodis.photocraftexpress.engine.FaceAdjust
 import com.shawnrodis.photocraftexpress.engine.OverlayFx
 import com.shawnrodis.photocraftexpress.engine.StickerKind
@@ -113,20 +114,42 @@ fun NoFaceText() {
 // Heal / Smooth
 // ----------------------------------------------------------------------
 
+/** Heal modes: tap a blemish, or scrub with the brush. */
+enum class HealMode { BLEMISH, BRUSH }
+
 @Composable
 fun HealPanel(
+    mode: HealMode,
+    onMode: (HealMode) -> Unit,
     brushSize: Float,
     onBrushSize: (Float) -> Unit,
+    strength: Float,
+    onStrength: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     PanelColumn(modifier) {
-        HintText("Tap a blemish on the photo to heal it. The patch is sampled from the skin around the spot.")
+        ModeChips(
+            options = listOf("Blemish", "Brush"),
+            selected = if (mode == HealMode.BLEMISH) "Blemish" else "Brush",
+            onSelect = { onMode(if (it == "Brush") HealMode.BRUSH else HealMode.BLEMISH) }
+        )
         Column(Modifier.padding(horizontal = 16.dp)) {
             ToolSlider(
                 "Brush size", brushSize, 0.01f..0.15f,
                 onBrushSize, {}, format = { "${(it * 100).toInt()}%" }
             )
+            ToolSlider(
+                "Strength", strength, 0.2f..1f,
+                onStrength, {}, format = { "${(it * 100).toInt()}%" }
+            )
         }
+        HintText(
+            if (mode == HealMode.BLEMISH) {
+                "Tap a blemish to touch it out. The patch is sampled from the skin around the spot."
+            } else {
+                "Scrub over stains, blemishes or distractions to heal them away. Lift your finger to finish."
+            }
+        )
     }
 }
 
@@ -271,27 +294,63 @@ fun MakeupPanel(
 
 @Composable
 fun DrawPanel(
+    kind: BrushKind,
+    erasing: Boolean,
+    onKind: (BrushKind) -> Unit,
+    onErasing: (Boolean) -> Unit,
     color: Int,
     width: Float,
     opacity: Float,
+    softness: Float,
     onColor: (Int) -> Unit,
     onWidth: (Float) -> Unit,
     onOpacity: (Float) -> Unit,
+    onSoftness: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     PanelColumn(modifier) {
-        ColorChips(selected = color, onSelect = onColor)
+        ModeChips(
+            options = listOf("Pen", "Marker", "Neon", "Chalk", "Eraser"),
+            selected = if (erasing) "Eraser" else when (kind) {
+                BrushKind.PEN -> "Pen"
+                BrushKind.MARKER -> "Marker"
+                BrushKind.NEON -> "Neon"
+                BrushKind.CHALK -> "Chalk"
+            },
+            onSelect = {
+                when (it) {
+                    "Eraser" -> onErasing(true)
+                    "Marker" -> { onErasing(false); onKind(BrushKind.MARKER) }
+                    "Neon" -> { onErasing(false); onKind(BrushKind.NEON) }
+                    "Chalk" -> { onErasing(false); onKind(BrushKind.CHALK) }
+                    else -> { onErasing(false); onKind(BrushKind.PEN) }
+                }
+            }
+        )
+        if (!erasing) ColorChips(selected = color, onSelect = onColor)
         Column(Modifier.padding(horizontal = 16.dp)) {
             ToolSlider(
                 "Brush width", width, 0.005f..0.08f,
                 onWidth, {}, format = { "${(it * 100).toInt()}%" }
             )
-            ToolSlider(
-                "Opacity", opacity, 0.1f..1f,
-                onOpacity, {}, format = { "${(it * 100).toInt()}%" }
-            )
+            if (!erasing) {
+                ToolSlider(
+                    "Opacity", opacity, 0.1f..1f,
+                    onOpacity, {}, format = { "${(it * 100).toInt()}%" }
+                )
+                ToolSlider(
+                    "Softness", softness, 0f..1f,
+                    onSoftness, {}, format = { "${(it * 100).toInt()}%" }
+                )
+            }
         }
-        HintText("Draw on the photo. Lift your finger to finish a stroke.")
+        HintText(
+            if (erasing) {
+                "Drag over doodles to erase them. Your other edits stay."
+            } else {
+                "Doodle on the photo. Pick a preset, or tune width, opacity and softness to make your own brush. Lift your finger to finish a stroke."
+            }
+        )
     }
 }
 
@@ -471,7 +530,7 @@ fun OverlaysPanel(
 // Text
 // ----------------------------------------------------------------------
 
-enum class TextTab { STYLES, FONT, COLOR, STROKE }
+enum class TextTab { STYLES, FONT, COLOR, STROKE, ALIGNMENT }
 
 enum class TextStylePreset { BASIC, QUOTE, MEME }
 
@@ -490,12 +549,13 @@ fun TextPanel(
     var draft by remember { mutableStateOf("") }
     PanelColumn(modifier) {
         ModeChips(
-            options = listOf("Styles", "Font", "Color", "Stroke"),
+            options = listOf("Styles", "Font", "Color", "Stroke", "Alignment"),
             selected = when (tab) {
                 TextTab.STYLES -> "Styles"
                 TextTab.FONT -> "Font"
                 TextTab.COLOR -> "Color"
                 TextTab.STROKE -> "Stroke"
+                TextTab.ALIGNMENT -> "Alignment"
             },
             onSelect = {
                 onTab(
@@ -503,6 +563,7 @@ fun TextPanel(
                         "Font" -> TextTab.FONT
                         "Color" -> TextTab.COLOR
                         "Stroke" -> TextTab.STROKE
+                    "Alignment" -> TextTab.ALIGNMENT
                         else -> TextTab.STYLES
                     }
                 )
@@ -618,6 +679,40 @@ fun TextPanel(
                         selected = selectedText.strokeColor,
                         onSelect = { onDraftSelected(selectedText.copy(strokeColor = it)); onCommit() }
                     )
+                }
+            }
+            TextTab.ALIGNMENT -> {
+                if (selectedText == null) {
+                    HintText("Add text first, then tap it on the photo to select it.")
+                } else {
+                    ModeChips(
+                        options = listOf("Left", "Center", "Right"),
+                        selected = when (selectedText.alignment) {
+                            com.shawnrodis.photocraftexpress.engine.TextAlignment.LEFT -> "Left"
+                            com.shawnrodis.photocraftexpress.engine.TextAlignment.RIGHT -> "Right"
+                            com.shawnrodis.photocraftexpress.engine.TextAlignment.CENTER -> "Center"
+                        },
+                        onSelect = {
+                            onDraftSelected(
+                                selectedText.copy(
+                                    alignment = when (it) {
+                                        "Left" -> com.shawnrodis.photocraftexpress.engine.TextAlignment.LEFT
+                                        "Right" -> com.shawnrodis.photocraftexpress.engine.TextAlignment.RIGHT
+                                        else -> com.shawnrodis.photocraftexpress.engine.TextAlignment.CENTER
+                                    }
+                                )
+                            )
+                            onCommit()
+                        }
+                    )
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        ToolSlider(
+                            "Opacity", selectedText.opacity, 0.1f..1f,
+                            { onDraftSelected(selectedText.copy(opacity = it)) }, onCommit,
+                            format = { "${(it * 100).toInt()}%" }
+                        )
+                    }
+                    HintText("Alignment anchors the text at its position; drag on the photo to move it.")
                 }
             }
         }

@@ -72,6 +72,7 @@ fun HomeScreen(
     lastPhotoUri: Uri?,
     onRequestPermission: () -> Unit,
     onPickPhoto: () -> Unit,
+    onPickCollage: () -> Unit = {},
     onOpenPhoto: (Uri) -> Unit,
     onCheckForUpdates: () -> Unit = {},
     onReinstall: () -> Unit = {},
@@ -145,6 +146,42 @@ fun HomeScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = Accent),
                     shape = RoundedCornerShape(18.dp)
                 ) { Text("Edit") }
+            }
+        }
+
+        // Collage entry (home workflow, like Express).
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E)),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp)
+                .clickable { onPickCollage() }
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Accent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = Color.White)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Collage", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    Text("Combine up to 9 photos", fontSize = 13.sp, color = Color(0xFFBDBDBD))
+                }
+                Button(
+                    onClick = onPickCollage,
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent),
+                    shape = RoundedCornerShape(18.dp)
+                ) { Text("Collage") }
             }
         }
 

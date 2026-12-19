@@ -38,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -74,6 +75,7 @@ import com.shawnrodis.photocraftexpress.engine.Looks
 import com.shawnrodis.photocraftexpress.engine.SplitTone
 import com.shawnrodis.photocraftexpress.engine.Vignette
 import com.shawnrodis.photocraftexpress.engine.ColorMath
+import com.shawnrodis.photocraftexpress.engine.CustomLook
 
 /** The bottom tool carousel, in Photoshop Express's order and names. */
 enum class EditorTool(val label: String, val icon: ImageVector) {
@@ -99,12 +101,14 @@ enum class EditorTool(val label: String, val icon: ImageVector) {
 sealed interface AspectSel {
     object Original : AspectSel
     object Free : AspectSel
+    object Device : AspectSel
     data class Fixed(val ratio: Float) : AspectSel
 }
 
 val ASPECT_CHIPS: List<Pair<String, AspectSel>> = listOf(
     "Original" to AspectSel.Original,
     "Free" to AspectSel.Free,
+    "Device" to AspectSel.Device,
     "1:1" to AspectSel.Fixed(1f),
     "4:3" to AspectSel.Fixed(4f / 3f),
     "3:2" to AspectSel.Fixed(3f / 2f),
@@ -515,7 +519,11 @@ fun LooksPanel(
     onIntensityDraft: (Float) -> Unit,
     onIntensityCommit: () -> Unit,
     modifier: Modifier = Modifier,
-    onVisibleLooks: (List<String>) -> Unit = {}
+    onVisibleLooks: (List<String>) -> Unit = {},
+    customLooks: List<CustomLook> = emptyList(),
+    onSaveCustomLook: (String) -> Unit = {},
+    onApplyCustomLook: (CustomLook) -> Unit = {},
+    onDeleteCustomLook: (CustomLook) -> Unit = {}
 ) {
     // v0.2.2: Express's Looks is ONE continuous strip, not per-category
     // strips. Scrolling flows through categories in order; the tab row
@@ -638,6 +646,75 @@ fun LooksPanel(
                 )
                 Spacer(Modifier.width(12.dp))
                 Text("${intensity.toInt()}", fontSize = 13.sp, color = Color(0xFFE0E0E0))
+            }
+        }
+        // My Looks: save the current adjustments as a named Look
+        // (Adobe flow: Add, name it, SAVE LOOK). Stored on-device.
+        var addingLook by remember { mutableStateOf(false) }
+        var lookName by remember { mutableStateOf("") }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        ) {
+            Text("My Looks", fontSize = 13.sp, color = Color(0xFFE0E0E0), modifier = Modifier.weight(1f))
+            TextButton(onClick = { addingLook = !addingLook }) {
+                Text(if (addingLook) "Cancel" else "Add", color = Accent)
+            }
+        }
+        if (addingLook) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            ) {
+                OutlinedTextField(
+                    value = lookName,
+                    onValueChange = { lookName = it },
+                    placeholder = { Text("Look name") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                TextButton(
+                    onClick = {
+                        if (lookName.isNotBlank()) {
+                            onSaveCustomLook(lookName.trim())
+                            lookName = ""
+                            addingLook = false
+                        }
+                    }
+                ) { Text("SAVE LOOK", color = Accent) }
+            }
+            Text(
+                "Saves your current Adjustments sliders as a Look you can reapply.",
+                fontSize = 12.sp, color = Color(0xFFBDBDBD),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+        }
+        if (customLooks.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(customLooks, key = { it.name }) { look ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onApplyCustomLook(look) },
+                        label = { Text(look.name, fontSize = 13.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color(0xFF2A2A2A),
+                            labelColor = Color(0xFFE0E0E0)
+                        ),
+                        border = null
+                    )
+                }
+            }
+            Row(modifier = Modifier.padding(horizontal = 16.dp)) {
+                customLooks.forEach { look ->
+                    TextButton(onClick = { onDeleteCustomLook(look) }) {
+                        Text("Delete ${look.name}", fontSize = 11.sp, color = Color(0xFFFF8A80))
+                    }
+                }
             }
         }
     }

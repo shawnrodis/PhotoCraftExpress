@@ -120,3 +120,42 @@ data class EditState(
             background.isIdentity && makeupLip == 0f && makeupBlush == 0f &&
             makeupShadow == 0f && makeupLiner == 0f && eyesEnhance == 0f
 }
+
+/**
+ * A user-saved custom Look (Adobe flow: Add in the Looks panel, name
+ * it, SAVE LOOK). Stores the current adjustment sliders under a name,
+ * on-device only. Encoded as "name|v,v,..." for SharedPreferences.
+ */
+data class CustomLook(val name: String, val adj: Adjustments) {
+    fun encode(): String {
+        val a = adj
+        val values = listOf(
+            a.exposure, a.contrast, a.highlights, a.shadows, a.whites, a.blacks,
+            a.temperature, a.tint, a.vibrance, a.saturation, a.sharpen,
+            a.texture, a.clarity, a.dehaze, a.reduceColorNoise,
+            a.reduceLuminanceNoise, a.fade, a.grain
+        )
+        val safeName = name.replace("|", " ").replace("\n", " ").trim()
+        return safeName + "|" + values.joinToString(",")
+    }
+
+    companion object {
+        fun decode(raw: String): CustomLook? {
+            val parts = raw.split("|")
+            if (parts.size != 2 || parts[0].isBlank()) return null
+            val v = parts[1].split(",").map { it.toFloatOrNull() ?: return null }
+            if (v.size != 18) return null
+            return CustomLook(
+                parts[0],
+                Adjustments(
+                    exposure = v[0], contrast = v[1], highlights = v[2],
+                    shadows = v[3], whites = v[4], blacks = v[5],
+                    temperature = v[6], tint = v[7], vibrance = v[8],
+                    saturation = v[9], sharpen = v[10], texture = v[11],
+                    clarity = v[12], dehaze = v[13], reduceColorNoise = v[14],
+                    reduceLuminanceNoise = v[15], fade = v[16], grain = v[17]
+                )
+            )
+        }
+    }
+}
