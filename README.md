@@ -72,6 +72,9 @@ Older version notes live on the
 Recent work focused on the continuous Looks and Adjustments strips, live
 slider previews, and crop handles that track your finger while zoomed.
 
+Patch (2026-12-21): v0.2.10 re-uploaded with a new app icon (same fox,
+dark charcoal background to match my other apps). No other changes.
+
 ## Building
 
 JDK 17, Gradle 8.7, Android SDK 35. Package
