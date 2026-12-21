@@ -75,6 +75,12 @@ slider previews, and crop handles that track your finger while zoomed.
 Patch (2026-12-21): v0.2.10 re-uploaded with a new app icon (same fox,
 dark charcoal background to match my other apps). No other changes.
 
+Patch (2026-12-21): v0.2.10 re-uploaded again with the icon fixed for
+Android adaptive icons — the fox now sits inside the safe zone on the
+dark charcoal background, so launcher masks (circle, squircle, rounded
+square) no longer clip its tails. Legacy and round icons got the same
+inset treatment. No other changes.
+
 ## Building
 
 JDK 17, Gradle 8.7, Android SDK 35. Package
