@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon.png" alt="PhotoCraft Express app icon" width="120">
+  <img src="assets/icon-readme.png" alt="PhotoCraft Express app icon" width="120">
 </p>
 
 # PhotoCraft Express
