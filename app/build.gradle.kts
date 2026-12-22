@@ -15,6 +15,14 @@ android {
         versionCode = 13
         versionName = "0.2.10"
 
+        // ML Kit ships native libraries for four ABIs. The app ships to
+        // physical phones/tablets only, so x86/x86_64 (emulator-only,
+        // roughly half the native weight) are filtered out — same call
+        // as the Toolbox app. Nothing else in the app needs them.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
@@ -42,7 +50,13 @@ android {
             if (releaseKeystoreFile != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
-            isMinifyEnabled = false
+            // R8 shrink + obfuscate, plus unused-resource removal.
+            // Keep rules for ML Kit's JNI surface live in
+            // proguard-rules.pro; the app code itself uses no
+            // reflection or name-based serialization (org.json with
+            // manual keys), so it needs no keeps.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
