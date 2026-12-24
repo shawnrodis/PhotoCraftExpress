@@ -60,10 +60,13 @@ patched build re-uploaded under the same version — downloads
 automatically, is verified against GitHub's published size and SHA-256
 digest, and is handed to the system installer with no in-app tap.
 Android still shows its own install confirmation; no sideloaded app
-can skip that. The installer is not presented during my work hours
-(Tue–Sat 12:30–9pm ET), while I'm editing, or until a short staged
-rollout window after a release; the About dialog's Check for updates
-and Reinstall / patch buttons bypass all of that. Before updating, the
+can skip that. There is no staged-rollout wait: the download and
+verification run as soon as an update is detected, even while I'm
+editing, in fullscreen, or during my work hours — that part is
+silent and steals no focus. Only presenting the installer waits
+for a safe moment (out of the editor/fullscreen, and outside my
+Tue–Sat 12:30–9pm ET work hours); the About dialog's Check for
+updates and Reinstall / patch buttons bypass all of that. Before updating, the
 app saves the current build for rollback — Android won't install an
 older version over a newer one, so rollback only undoes a same-version
 patch. A short what's-new note shows once after an update lands.
@@ -88,6 +91,12 @@ size with a byte-bounded cache, collage previews render off the main
 thread, the editor stops re-copying the source photo for its thumbnail
 strips, and diagnostics logging no longer does disk I/O on the main
 thread.
+
+Patch (2026-12-24): v0.2.11 re-uploaded with the staged-rollout
+wait removed — updates download and verify as soon as they are
+detected, including while editing or in fullscreen. Only the
+installer prompt still waits out editing/fullscreen and my
+Tue–Sat 12:30–9pm ET work hours. Manual buttons unchanged.
 
 Patch (2026-12-21): v0.2.10 re-uploaded with a new app icon (same fox,
 dark charcoal background to match my other apps). No other changes.

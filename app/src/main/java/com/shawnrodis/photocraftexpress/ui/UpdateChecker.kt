@@ -53,11 +53,14 @@ import kotlin.random.Random
  * automatically and handed straight to the system installer — no
  * in-app press. Android still shows its own install confirmation;
  * no sideloaded app can install truly silently, and that system
- * prompt is the limit. Auto-presentation is quietly deferred
- * during work hours (Tue-Sat 12:30-21:00 America/New_York), while
- * editing/fullscreen, until this device's staged-rollout slot
- * (~1 h window after publish), and for 24 h after an auto-presented
- * asset (e.g. the installer was cancelled). The manual About-dialog
+ * prompt is the limit. There is no staged-rollout wait (Shawn,
+ * 2026-12-24): a wanted build downloads and verifies as soon as it
+ * is detected, even while editing, in fullscreen, or during work
+ * hours (Tue-Sat 12:30-21:00 America/New_York) — that work is
+ * silent and steals no focus. Only auto-presentation of the
+ * system installer (the focus-stealing step) is quietly deferred
+ * until a safe moment, and for 24 h after an auto-presented asset
+ * (e.g. the installer was cancelled). The manual About-dialog
  * check bypasses all of that. Before installing, the current APK
  * is stashed for rollback; Android refuses downgrades, so rollback
  * only works to a same-or-higher versionCode build (in practice a
@@ -93,8 +96,7 @@ object UpdateChecker {
         val assetName: String = "",
         val assetSize: Long = 0,
         val assetUpdatedAt: String = "",
-        val assetDigest: String = "",
-        val publishedAtMs: Long = 0
+        val assetDigest: String = ""
     ) {
         /** name|size|updated_at|digest of the release APK asset. */
         val fingerprint: String
@@ -184,7 +186,7 @@ object UpdateChecker {
 
     // --- Auto-update policy (pure, unit-tested) ---
 
-    enum class AutoAction { PRESENT, DEFER_QUIET, DEFER_BUSY, DEFER_STAGED, DEFER_COOLDOWN }
+    enum class AutoAction { PRESENT, DEFER_QUIET, DEFER_BUSY, DEFER_COOLDOWN }
 
     /** Work hours: Tue-Sat 12:30-21:00 America/New_York. Auto-install
      *  presentation waits; checking/downloading state stays quiet. */
@@ -199,15 +201,11 @@ object UpdateChecker {
         return !t.isBefore(LocalTime.of(12, 30)) && t.isBefore(LocalTime.of(21, 0))
     }
 
-    /** This device's staged-rollout slot: publish time plus a
-     *  deterministic 0-59 minute offset from the per-device seed. */
-    fun stagedEligibleAt(publishedAtMs: Long, seed: Long): Long =
-        if (publishedAtMs <= 0) 0 else publishedAtMs + Math.floorMod(seed, 60L) * 60_000L
-
+    /** Whether the system installer may be presented right now.
+     *  This gates presentation only — downloading and verifying a
+     *  wanted build happen immediately, busy/quiet or not. */
     fun autoAction(
         nowMs: Long,
-        publishedAtMs: Long,
-        seed: Long,
         busy: Boolean,
         fingerprint: String,
         lastPresentedFingerprint: String,
@@ -217,7 +215,6 @@ object UpdateChecker {
             nowMs - lastPresentedAtMs < 24L * 60 * 60 * 1000 -> AutoAction.DEFER_COOLDOWN
         busy -> AutoAction.DEFER_BUSY
         isQuietTime(nowMs) -> AutoAction.DEFER_QUIET
-        nowMs < stagedEligibleAt(publishedAtMs, seed) -> AutoAction.DEFER_STAGED
         else -> AutoAction.PRESENT
     }
 
@@ -257,7 +254,7 @@ object UpdateChecker {
             .putString(KEY_DISMISSED_FINGERPRINT, fingerprint).apply()
     }
 
-    /** Stable per-device seed for jitter / staged rollout. */
+    /** Stable per-device seed for check jitter. */
     fun deviceSeed(context: Context): Long {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         var seed = prefs.getLong(KEY_SEED, 0L)
@@ -561,10 +558,7 @@ object UpdateChecker {
                 assetName = assetName,
                 assetSize = assetSize,
                 assetUpdatedAt = assetUpdatedAt,
-                assetDigest = assetDigest,
-                publishedAtMs = try {
-                    Instant.parse(obj.optString("published_at", "")).toEpochMilli()
-                } catch (e: Exception) { 0L }
+                assetDigest = assetDigest
             )
         } catch (e: Exception) {
             null

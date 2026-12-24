@@ -136,9 +136,11 @@ private fun AppRoot() {
     // available update/patch downloads, verifies, and goes straight
     // to the system installer with no in-app press — Android's own
     // install confirmation is the one prompt no sideloaded app can
-    // skip. Presentation defers quietly during work hours
-    // (Tue-Sat 12:30-21:00 ET), while editing/fullscreen, until the
-    // staged-rollout slot, and for 24 h after an auto-presentation.
+    // skip. No staged-rollout wait: the download/verify run as
+    // soon as a build is detected, even while editing, in
+    // fullscreen, or during work hours (Tue-Sat 12:30-21:00 ET) —
+    // silent, no focus steal. Only presenting the installer waits
+    // for a safe moment (and 24 h after an auto-presentation).
     // Manual check (About) bypasses all deferrals.
     var changelog by remember {
         mutableStateOf(UpdateChecker.pendingChangelog(context, BuildConfig.VERSION_NAME))
@@ -162,81 +164,97 @@ private fun AppRoot() {
                 UpdateChecker.Decision.AVAILABLE,
                 UpdateChecker.Decision.PATCH_AVAILABLE -> {
                     val (lastFp, lastAt) = UpdateChecker.lastAutoPresented(context)
-                    val activity = context as? android.app.Activity
-                    val fullscreen = Build.VERSION.SDK_INT >= 30 &&
-                        activity?.window?.decorView?.rootWindowInsets
-                            ?.isVisible(android.view.WindowInsets.Type.statusBars()) == false
-                    when (UpdateChecker.autoAction(
-                        System.currentTimeMillis(), latest.publishedAtMs, seed,
-                        busy = busyEditing || fullscreen,
-                        fingerprint = latest.fingerprint,
-                        lastPresentedFingerprint = lastFp,
-                        lastPresentedAtMs = lastAt
-                    )) {
-                        UpdateChecker.AutoAction.PRESENT -> {
+                    // Presentation gate only: editing, fullscreen,
+                    // work hours, or the app not being in front
+                    // (e.g. a fullscreen game in another app) defer
+                    // the installer prompt — never the download.
+                    fun presentationAction(): UpdateChecker.AutoAction {
+                        val activity = context as? ComponentActivity
+                        val fullscreen = Build.VERSION.SDK_INT >= 30 &&
+                            activity?.window?.decorView?.rootWindowInsets
+                                ?.isVisible(android.view.WindowInsets.Type.statusBars()) == false
+                        val resumed = activity?.lifecycle?.currentState?.isAtLeast(
+                            androidx.lifecycle.Lifecycle.State.RESUMED
+                        ) == true
+                        return UpdateChecker.autoAction(
+                            System.currentTimeMillis(),
+                            busy = busyEditing || fullscreen || !resumed,
+                            fingerprint = latest.fingerprint,
+                            lastPresentedFingerprint = lastFp,
+                            lastPresentedAtMs = lastAt
+                        )
+                    }
+                    if (presentationAction() ==
+                        UpdateChecker.AutoAction.DEFER_COOLDOWN
+                    ) {
+                        UpdateChecker.recordStatus(
+                            context, "${latest.versionName} was already presented; will offer again tomorrow (manual check bypasses)"
+                        )
+                        delay(UpdateChecker.periodicDelayMs(seed))
+                    } else {
+                        // Download and verify right away, even while
+                        // editing/fullscreen/during work hours:
+                        // silent, no focus steal.
+                        UpdateChecker.recordStatus(
+                            context, "downloading ${latest.versionName} automatically"
+                        )
+                        var downloadError: String? = null
+                        val file = UpdateChecker.downloadApk(context, latest) {
+                            downloadError = it
+                        }
+                        if (file == null) {
+                            failures++
                             UpdateChecker.recordStatus(
-                                context, "downloading ${latest.versionName} automatically"
+                                context,
+                                "download failed (${downloadError ?: "unknown"}); will retry"
                             )
-                            var downloadError: String? = null
-                            val file = UpdateChecker.downloadApk(context, latest) {
-                                downloadError = it
+                            delay(UpdateChecker.backoffDelayMs(failures, seed))
+                        } else {
+                            withContext(Dispatchers.IO) {
+                                UpdateChecker.stashCurrentApk(
+                                    context, BuildConfig.VERSION_NAME
+                                )
                             }
-                            if (file == null) {
-                                failures++
+                            // Verified build in hand; only the
+                            // installer prompt waits for a safe
+                            // moment.
+                            var waitAction = presentationAction()
+                            var lastWaitAction: UpdateChecker.AutoAction? = null
+                            while (waitAction != UpdateChecker.AutoAction.PRESENT) {
+                                if (waitAction != lastWaitAction) {
+                                    lastWaitAction = waitAction
+                                    UpdateChecker.recordStatus(
+                                        context,
+                                        if (waitAction ==
+                                            UpdateChecker.AutoAction.DEFER_QUIET
+                                        ) {
+                                            "${latest.versionName} downloaded; installer deferred during work hours"
+                                        } else {
+                                            "${latest.versionName} downloaded; waiting for a safe moment to present the installer"
+                                        }
+                                    )
+                                }
+                                delay(30_000L)
+                                waitAction = presentationAction()
+                            }
+                            UpdateChecker.recordPendingInstall(context, latest.fingerprint)
+                            UpdateChecker.recordPendingChangelog(context, latest)
+                            UpdateChecker.recordAutoPresented(context, latest.fingerprint)
+                            if (UpdateChecker.installApk(context, file)) {
                                 UpdateChecker.recordStatus(
                                     context,
-                                    "download failed (${downloadError ?: "unknown"}); will retry"
+                                    "${latest.versionName} ready — confirm in the system installer"
                                 )
-                                delay(UpdateChecker.backoffDelayMs(failures, seed))
                             } else {
-                                withContext(Dispatchers.IO) {
-                                    UpdateChecker.stashCurrentApk(
-                                        context, BuildConfig.VERSION_NAME
-                                    )
-                                }
-                                UpdateChecker.recordPendingInstall(context, latest.fingerprint)
-                                UpdateChecker.recordPendingChangelog(context, latest)
-                                UpdateChecker.recordAutoPresented(context, latest.fingerprint)
-                                if (UpdateChecker.installApk(context, file)) {
-                                    UpdateChecker.recordStatus(
-                                        context,
-                                        "${latest.versionName} ready — confirm in the system installer"
-                                    )
-                                } else {
-                                    UpdateChecker.clearPendingInstall(context)
-                                    UpdateChecker.recordStatus(
-                                        context,
-                                        "${latest.versionName} downloaded; allow installing unknown apps to finish"
-                                    )
-                                    updateIsPatch =
-                                        !UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)
-                                    updateInfo = latest
-                                }
-                                delay(UpdateChecker.periodicDelayMs(seed))
+                                UpdateChecker.clearPendingInstall(context)
+                                UpdateChecker.recordStatus(
+                                    context,
+                                    "${latest.versionName} downloaded; allow installing unknown apps to finish"
+                                )
+                                updateIsPatch =
+                                    !UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)
+                                updateInfo = latest
                             }
-                        }
-                        UpdateChecker.AutoAction.DEFER_BUSY -> {
-                            UpdateChecker.recordStatus(
-                                context, "${latest.versionName} available; waiting until you leave the editor"
-                            )
-                            delay(5L * 60 * 1000)
-                        }
-                        UpdateChecker.AutoAction.DEFER_QUIET -> {
-                            UpdateChecker.recordStatus(
-                                context, "${latest.versionName} available; deferred during work hours"
-                            )
-                            delay(15L * 60 * 1000)
-                        }
-                        UpdateChecker.AutoAction.DEFER_STAGED -> {
-                            UpdateChecker.recordStatus(
-                                context, "${latest.versionName} available; staged rollout slot not reached yet"
-                            )
-                            delay(10L * 60 * 1000)
-                        }
-                        UpdateChecker.AutoAction.DEFER_COOLDOWN -> {
-                            UpdateChecker.recordStatus(
-                                context, "${latest.versionName} was already presented; will offer again tomorrow (manual check bypasses)"
-                            )
                             delay(UpdateChecker.periodicDelayMs(seed))
                         }
                     }

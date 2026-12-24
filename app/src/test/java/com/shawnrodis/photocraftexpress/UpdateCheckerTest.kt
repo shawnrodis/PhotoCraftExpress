@@ -230,31 +230,30 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun stagedRolloutAndAutoAction() {
-        val published = Instant.parse("2026-12-27T18:00:00Z").toEpochMilli() // Sunday
-        // Seed 30 -> eligible 30 min after publish.
-        assertEquals(published + 30 * 60_000L, UpdateChecker.stagedEligibleAt(published, 30))
-        assertEquals(0L, UpdateChecker.stagedEligibleAt(0, 30))
+    fun autoActionPresentsImmediatelyOutsideQuietDeferrals() {
+        // Sunday 2026-12-27 13:00 EST: no staged-rollout wait, a
+        // build detected right now presents right now.
+        val now = Instant.parse("2026-12-27T18:00:00Z").toEpochMilli()
         val f = fp("0.2.11")
         assertEquals(
-            UpdateChecker.AutoAction.DEFER_STAGED,
-            UpdateChecker.autoAction(published, published, 30, false, f, "", 0)
-        )
-        assertEquals(
             UpdateChecker.AutoAction.PRESENT,
-            UpdateChecker.autoAction(published + 31 * 60_000L, published, 30, false, f, "", 0)
+            UpdateChecker.autoAction(now, false, f, "", 0)
         )
+        // Editing/fullscreen and work hours defer presentation
+        // only (the download already happened by then).
         assertEquals(
             UpdateChecker.AutoAction.DEFER_BUSY,
-            UpdateChecker.autoAction(published + 31 * 60_000L, published, 30, true, f, "", 0)
+            UpdateChecker.autoAction(now, true, f, "", 0)
+        )
+        val tuesdayShift = Instant.parse("2026-12-22T18:00:00Z").toEpochMilli()
+        assertEquals(
+            UpdateChecker.AutoAction.DEFER_QUIET,
+            UpdateChecker.autoAction(tuesdayShift, false, f, "", 0)
         )
         // Already auto-presented this asset an hour ago: 24 h cooldown.
         assertEquals(
             UpdateChecker.AutoAction.DEFER_COOLDOWN,
-            UpdateChecker.autoAction(
-                published + 31 * 60_000L, published, 30, false, f, f,
-                published + 31 * 60_000L - 3_600_000L
-            )
+            UpdateChecker.autoAction(now, false, f, f, now - 3_600_000L)
         )
     }
 
@@ -278,7 +277,6 @@ class UpdateCheckerTest {
         val arm = UpdateChecker.parseLatest(json, listOf("arm64-v8a", "armeabi-v7a"))!!
         assertEquals("PhotoCraftExpress_v0.2.11_arm64-v8a.apk", arm.assetName)
         assertEquals("0.2.11", UpdateChecker.fingerprintVersion(arm.fingerprint))
-        assertTrue(arm.publishedAtMs > 0)
         val other = UpdateChecker.parseLatest(json, listOf("armeabi-v7a"))!!
         assertEquals("PhotoCraftExpress_v0.2.11.apk", other.assetName)
         // No split in the release: arm64 falls back to universal.
