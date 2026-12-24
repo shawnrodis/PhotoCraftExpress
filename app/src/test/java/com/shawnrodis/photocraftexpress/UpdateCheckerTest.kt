@@ -254,8 +254,8 @@ class UpdateCheckerTest {
 
     @Test
     fun autoActionPresentsImmediatelyOutsideFullscreen() {
-        // No staged-rollout or schedule wait: a build detected
-        // right now presents right now, at any hour.
+        // No staged-rollout or deferral: a build detected
+        // right now presents right now.
         val now = Instant.parse("2026-12-27T18:00:00Z").toEpochMilli()
         val f = fp("0.2.11")
         assertEquals(
@@ -264,7 +264,7 @@ class UpdateCheckerTest {
         )
         // Fullscreen/not-in-front defers presentation only (the
         // download already happened by then); a weekday
-        // afternoon presents immediately — no schedule wait.
+        // afternoon presents immediately — no deferral.
         assertEquals(
             UpdateChecker.AutoAction.DEFER_BUSY,
             UpdateChecker.autoAction(now, true, f, "", 0)

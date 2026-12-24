@@ -134,9 +134,9 @@ private fun AppRoot() {
     // available update/patch downloads, verifies, and goes straight
     // to the system installer with no in-app press — Android's own
     // install confirmation is the one prompt no sideloaded app can
-    // skip. No staged-rollout wait and no schedule wait: the
+    // skip. No staged-rollout wait and no deferral: the
     // download/verify run as soon as a build is detected, even
-    // while editing or in fullscreen, at any hour — silent, no
+    // while editing or in fullscreen — silent, no
     // focus steal. Only presenting the installer waits out
     // fullscreen (and 24 h after an auto-presentation).
     // Manual check (About) bypasses all deferrals.

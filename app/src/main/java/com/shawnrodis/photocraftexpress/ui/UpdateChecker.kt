@@ -50,9 +50,8 @@ import kotlin.random.Random
  * in-app press. Android still shows its own install confirmation;
  * no sideloaded app can install truly silently, and that system
  * prompt is the limit. There is no staged-rollout wait and no
- * schedule wait: a wanted build downloads and verifies as soon
- * as it is detected, even while editing or in fullscreen, at
- * any hour — that work is silent and steals no focus. Only
+ * deferral: a wanted build downloads and verifies as soon
+ * as it is detected, even while editing or in fullscreen, — that work is silent and steals no focus. Only
  * auto-presentation of the system installer (the
  * focus-stealing step) waits out fullscreen (or the app not
  * being in front), and for 24 h after an auto-presented asset
@@ -196,7 +195,7 @@ object UpdateChecker {
     /** Whether the system installer may be presented right now.
      *  This gates presentation only — downloading and verifying a
      *  wanted build happen immediately, busy or not. [busy] is
-     *  fullscreen / app-not-in-front; there is no schedule or
+     *  fullscreen / app-not-in-front; there is no
      *  editing wait. */
     fun autoAction(
         nowMs: Long,

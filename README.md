@@ -60,9 +60,8 @@ patched build re-uploaded under the same version — downloads
 automatically, is verified against GitHub's published size and SHA-256
 digest, and is handed to the system installer with no in-app tap.
 Android still shows its own install confirmation; no sideloaded app
-can skip that. There is no staged-rollout wait and no schedule
-wait: the download and verification run as soon as an update is
-detected, even while I'm editing or in fullscreen, at any hour —
+can skip that. There is no staged-rollout wait and no deferral: the download and verification run as soon as an update is
+detected, even while I'm editing or in fullscreen —
 that part is silent and steals no focus. Only presenting the
 installer waits out fullscreen; the About dialog's Check for
 updates and Reinstall / patch buttons bypass even that. Before updating, the
@@ -107,13 +106,12 @@ saved previous build is re-presented automatically when Android
 allows it (same-version patch only; Android refuses downgrades).
 
 Patch (2026-12-24): v0.2.11 re-uploaded again with the
-work-schedule deferral removed — a detected update now
-downloads, verifies, and presents the installer right away at
-any hour, editing or not. The only remaining presentation
+restart deferral removed — a detected update now
+downloads, verifies, and presents the installer right away, editing or not. The only remaining presentation
 deferral is fullscreen. Note: a build installed before this
-patch still applies its old schedule wait to this one update —
+patch still applies its old deferral to this one update —
 use the About dialog's Check for updates to install it
-immediately, after which no schedule applies.
+immediately, after which no deferral applies.
 
 Patch (2026-12-24): v0.2.11 re-uploaded again with lazy adjustment
 thumbnails. The 18 adjustment demo thumbnails no longer all render
