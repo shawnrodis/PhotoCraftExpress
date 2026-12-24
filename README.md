@@ -22,6 +22,20 @@ smaller download; the plain `.apk` works on everything. Android will
 ask you to allow installs from your browser or file manager the first
 time. There is no Play Store listing.
 
+## Screenshots
+
+| Home | Looks | Adjustments | Collage |
+| --- | --- | --- | --- |
+| <img src="assets/screenshots/photocraft-home.png" alt="Home screen with my photo grid" width="200"> | <img src="assets/screenshots/photocraft-editor.png" alt="Editor with the Looks strip open" width="200"> | <img src="assets/screenshots/photocraft-adjustments.png" alt="Editor with the Adjustments strip and slider" width="200"> | <img src="assets/screenshots/photocraft-collage.png" alt="Collage screen with a four-photo grid" width="200"> |
+
+I don't take these by hand. The app has a Capture all sections
+button (in the About dialog and the editor menu) that walks home,
+the editor on Looks, the editor on Adjustments, and Collage with a
+sample photo built into the app, and saves each screen to my
+Downloads folder — so the shots never show my real library. The
+same scenes render on my computer with `tools/screenshots.sh` when
+I want a fresh set for this page.
+
 ## What's in it
 
 - **Looks:** 87 presets in 13 categories (Normal, HDR, Black & White,
@@ -135,6 +149,15 @@ over an arm64 install anymore — Android would refuse it as a
 downgrade, so the app now waits for the next release instead of
 looping on a doomed installer.
 
+Patch (2026-12-24): v0.2.11 re-uploaded again with Capture all
+sections (About dialog and editor menu). It walks home, the editor
+on Looks, the editor on Adjustments, and Collage showing a sample
+photo built into the app — never my real library — and saves each
+screen to Downloads under a stable name, then puts back whatever I
+was doing. That is how the screenshots above are made; the same
+scenes also render off-device with `tools/screenshots.sh`. No
+editing changes.
+
 Patch (2026-12-21): v0.2.10 re-uploaded with a new app icon (same fox,
 dark charcoal background to match my other apps). No other changes.
 
@@ -152,6 +175,7 @@ JDK 17, Gradle 8.7, Android SDK 35. Package
 ```sh
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:assembleDebug
+./tools/screenshots.sh   # regenerate assets/screenshots/
 ```
 
 ## Credits and license
