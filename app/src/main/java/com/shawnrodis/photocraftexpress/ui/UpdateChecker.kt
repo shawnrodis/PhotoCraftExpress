@@ -130,6 +130,15 @@ object UpdateChecker {
         BLOCKED_DOWNGRADE
     }
 
+    /** Visible updating banner text; null hides it. */
+    fun updatingBannerText(version: String, phase: String): String? = when (phase) {
+        "downloading" -> "Updating to $version — downloading…"
+        "waiting" -> "Update $version downloaded — will install when fullscreen ends"
+        "ready" -> "Update $version ready — confirm in the system installer"
+        "permission" -> "Update $version downloaded — allow installing unknown apps to finish"
+        else -> null
+    }
+
     fun assetFingerprint(name: String, size: Long, updatedAt: String, digest: String): String =
         "$name|$size|$updatedAt|$digest"
 
@@ -351,16 +360,17 @@ object UpdateChecker {
         Diagnostics.log("update", "status: $status")
     }
 
-    fun statusLine(context: Context): String {
+    fun statusLine(context: Context, version: String = ""): String {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val status = prefs.getString(KEY_STATUS, "") ?: ""
-        if (status.isEmpty()) return "Updates: not checked yet this install."
-        val at = prefs.getLong(KEY_STATUS_AT, 0L)
+        val at = maxOf(prefs.getLong(KEY_STATUS_AT, 0L), lastCheckAt(context))
         val whenText = if (at > 0) {
-            " (" + java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US)
-                .format(java.util.Date(at)) + ")"
-        } else ""
-        return "Updates: $status$whenText"
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                .format(java.util.Date(at))
+        } else "never"
+        val result = status.ifEmpty { "not checked yet this install" }
+        return "fleet: PhotoCraft Express $version role=android " +
+            "last-update-check=$whenText result=$result (installed $version)"
     }
 
     fun recordAutoPresented(context: Context, fingerprint: String) {

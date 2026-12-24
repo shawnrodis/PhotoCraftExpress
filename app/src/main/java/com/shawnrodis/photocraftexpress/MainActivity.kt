@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
@@ -148,6 +150,11 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
     var updateInfo by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
     var updateIsPatch by remember { mutableStateOf(false) }
     var downloadingUpdate by remember { mutableStateOf(false) }
+    // Visible updating banner (2026-12-24 patch): auto-update used to
+    // download silently, so the system installer seemed to appear from
+    // nowhere. This non-blocking banner shows on every screen while an
+    // update downloads / waits / is ready.
+    var updatingBanner by remember { mutableStateOf<String?>(null) }
     // Fleet auto-update: check on opening (after cold-start jitter)
     // and periodically while open, backoff+jitter on failure. An
     // available update/patch downloads, verifies, and goes straight
@@ -297,12 +304,16 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
                         UpdateChecker.recordStatus(
                             context, "downloading ${latest.versionName} automatically"
                         )
+                        updatingBanner =
+                            UpdateChecker.updatingBannerText(latest.versionName, "downloading")
                         var downloadError: String? = null
                         val file = UpdateChecker.downloadApk(context, latest) {
                             downloadError = it
                         }
                         if (file == null) {
                             failures++
+                            updatingBanner = null
+                            Toast.makeText(context, "Update download failed; will retry.", Toast.LENGTH_LONG).show()
                             UpdateChecker.recordStatus(
                                 context,
                                 "download failed (${downloadError ?: "unknown"}); will retry"
@@ -322,6 +333,8 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
                             while (waitAction != UpdateChecker.AutoAction.PRESENT) {
                                 if (waitAction != lastWaitAction) {
                                     lastWaitAction = waitAction
+                                    updatingBanner =
+                                        UpdateChecker.updatingBannerText(latest.versionName, "waiting")
                                     UpdateChecker.recordStatus(
                                         context,
                                         "${latest.versionName} downloaded; waiting for fullscreen to end to present the installer"
@@ -338,6 +351,8 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
                                 // permission-blocked attempt must
                                 // not silence this build for a day.
                                 UpdateChecker.recordAutoPresented(context, latest.fingerprint)
+                                updatingBanner =
+                                    UpdateChecker.updatingBannerText(latest.versionName, "ready")
                                 UpdateChecker.recordStatus(
                                     context,
                                     "${latest.versionName} ready — confirm in the system installer"
@@ -345,6 +360,8 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
                             } else {
                                 UpdateChecker.clearPendingInstall(context)
                                 UpdateChecker.clearChangelog(context)
+                                updatingBanner =
+                                    UpdateChecker.updatingBannerText(latest.versionName, "permission")
                                 UpdateChecker.recordStatus(
                                     context,
                                     "${latest.versionName} downloaded; allow installing unknown apps to finish"
@@ -707,6 +724,18 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
         }
     }
 
+    // Visible updating banner on every screen (home/editor/collage).
+    val banner = updatingBanner
+    if (banner != null && tourStep == null) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Box(
+                modifier = Modifier.padding(top = 8.dp, start = 16.dp, end = 16.dp)
+                    .background(Accent, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) { Text(banner, color = Color.White) }
+        }
+    }
+
     // Dismissible changelog note, shown once after an update lands.
     val notes = changelog
     if (notes != null && tourStep == null) {
@@ -776,10 +805,12 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
                             return@TextButton
                         }
                         downloadingUpdate = true
+                        updatingBanner = UpdateChecker.updatingBannerText(info.versionName, "downloading")
                         scope.launch {
                             var downloadError: String? = null
                             val file = UpdateChecker.downloadApk(context, info) { downloadError = it }
                             downloadingUpdate = false
+                            updatingBanner = null
                             if (file == null) {
                                 Toast.makeText(
                                     context, downloadError ?: "Download failed.", Toast.LENGTH_LONG

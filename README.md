@@ -91,6 +91,9 @@ nothing is sent anywhere unless you do.
 
 ## Release notes
 
+**Patched (2026-12-24):** v0.2.11 re-uploaded again. Updating is now visible: a banner on every screen shows while an update downloads, waits out fullscreen, or is ready for the system installer (it already checked on opening, on return after an hour, and periodically — it just did so silently). Diagnostics now carries the fleet update line.
+
+
 Older version notes live on the
 [Releases page](https://github.com/shawnrodis/PhotoCraftExpress/releases).
 Recent work focused on the continuous Looks and Adjustments strips, live

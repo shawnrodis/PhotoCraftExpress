@@ -326,7 +326,7 @@ fun DiagnosticsSection() {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            UpdateChecker.statusLine(context),
+            UpdateChecker.statusLine(context, com.shawnrodis.photocraftexpress.BuildConfig.VERSION_NAME),
             fontSize = 12.sp,
             color = Color(0xFF9E9E9E)
         )
