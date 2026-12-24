@@ -26,7 +26,7 @@ time. There is no Play Store listing.
 
 | Home | Looks | Adjustments | Collage |
 | --- | --- | --- | --- |
-| <img src="assets/screenshots/photocraft-home.png" alt="Home screen with my photo grid" width="200"> | <img src="assets/screenshots/photocraft-editor.png" alt="Editor with the Looks strip open" width="200"> | <img src="assets/screenshots/photocraft-adjustments.png" alt="Editor with the Adjustments strip and slider" width="200"> | <img src="assets/screenshots/photocraft-collage.png" alt="Collage screen with a four-photo grid" width="200"> |
+| <img src="assets/screenshots/photocraft-home.png" alt="Home screen with the sample photo grid" width="200"> | <img src="assets/screenshots/photocraft-editor.png" alt="Editor with the Looks strip open" width="200"> | <img src="assets/screenshots/photocraft-adjustments.png" alt="Editor with the Adjustments strip and slider" width="200"> | <img src="assets/screenshots/photocraft-collage.png" alt="Collage screen with a four-photo grid" width="200"> |
 
 I don't take these by hand. The app has a Capture all sections
 button (in the About dialog and the editor menu) that walks home,
