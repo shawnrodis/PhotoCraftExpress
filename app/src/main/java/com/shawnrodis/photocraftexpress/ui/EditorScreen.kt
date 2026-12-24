@@ -317,16 +317,43 @@ fun EditorScreen(
 
     // Per-adjustment live thumbnails for the Adjustments strip: each
     // adjustment alone at a demo value, rendered from a small downscale
-    // of the current photo (same pattern as lookThumbs).
+    // of the current photo. Rendered LAZILY (v0.2.11 patch), exactly
+    // like lookThumbs above: previously all 18 rendered on photo load
+    // whether or not Adjustments was ever opened. Now the strip
+    // reports its visible items (plus immediate neighbours) and only
+    // those render, into this cache; the 160px base is not even
+    // downscaled until the first request. The cache resets with the
+    // photo.
     var adjustThumbs by remember(sourceBitmap) { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
-    LaunchedEffect(sourceBitmap) {
-        adjustThumbs = withContext(Dispatchers.Default) {
-            val small = BitmapBridge.downscale(source, 160)
-            adjustThumbStates().associate { (name, demoAdj) ->
-                name to BitmapBridge.toBitmap(
-                    PixelPipeline.render(small, EditState(adj = demoAdj))
-                )
+    val adjustThumbBase = remember(sourceBitmap) { mutableStateOf<PixelImage?>(null) }
+    val adjustThumbBaseLock = remember(sourceBitmap) { Any() }
+    val adjustThumbScope = rememberCoroutineScope()
+    val adjustThumbInflight = remember(sourceBitmap) { mutableSetOf<String>() }
+    val adjustThumbStatesByName = remember { adjustThumbStates().toMap() }
+    fun requestAdjustThumbs(names: List<String>) {
+        val missing = names.filter {
+            it in adjustThumbStatesByName && it !in adjustThumbs && it !in adjustThumbInflight
+        }
+        if (missing.isEmpty()) return
+        adjustThumbInflight += missing
+        adjustThumbScope.launch {
+            val rendered = withContext(Dispatchers.Default) {
+                val small = synchronized(adjustThumbBaseLock) {
+                    adjustThumbBase.value
+                        ?: BitmapBridge.downscale(source, 160)
+                            .also { adjustThumbBase.value = it }
+                }
+                missing.associate { name ->
+                    name to BitmapBridge.toBitmap(
+                        PixelPipeline.render(
+                            small,
+                            EditState(adj = adjustThumbStatesByName.getValue(name))
+                        )
+                    )
+                }
             }
+            adjustThumbs = adjustThumbs + rendered
+            adjustThumbInflight -= missing
         }
     }
 
@@ -1283,7 +1310,8 @@ fun EditorScreen(
                     onMask = { commitDirect(cur.copy(adjustMask = it)) },
                     personFound = personFound,
                     adjustThumbs = adjustThumbs,
-                    maskThumbs = maskThumbs
+                    maskThumbs = maskThumbs,
+                    onVisibleAdjustThumbs = { requestAdjustThumbs(it) }
                 )
                 EditorTool.Heal -> Box(Modifier.verticalScroll(rememberScrollState())) {
                     HealPanel(

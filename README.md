@@ -107,6 +107,13 @@ cooldown. If a new build crash-loops on its first launches, the
 saved previous build is re-presented automatically when Android
 allows it (same-version patch only; Android refuses downgrades).
 
+Patch (2026-12-24): v0.2.11 re-uploaded again with lazy adjustment
+thumbnails. The 18 adjustment demo thumbnails no longer all render
+when a photo opens; like Looks, only the ones visible in the
+Adjustments strip (plus immediate neighbours) render, on demand and
+cached, so opening the editor — or never opening Adjustments — does
+none of that work.
+
 Patch (2026-12-21): v0.2.10 re-uploaded with a new app icon (same fox,
 dark charcoal background to match my other apps). No other changes.
 

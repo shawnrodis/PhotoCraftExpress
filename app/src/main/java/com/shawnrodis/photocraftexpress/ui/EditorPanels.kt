@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
@@ -866,6 +867,23 @@ fun adjustStripSectionAt(entries: List<AdjustStripEntry>, index: Int): AdjustTab
 fun adjustStripStartOf(entries: List<AdjustStripEntry>, section: AdjustTab): Int =
     entries.indexOfFirst { it.section == section }.coerceAtLeast(0)
 
+/**
+ * Adjustment-thumbnail names to render for the strip items currently
+ * visible: the visible Adjustment entries plus their immediate
+ * neighbours (fling-ahead), the same reporting the Looks strip uses.
+ * Non-adjustment sections have no photo thumbnail, so scrolling into
+ * Split Tone / Color Mix / Blur / Vignette / Optics requests nothing.
+ * Pure so the lazy-render window is unit-testable.
+ */
+fun visibleAdjustThumbNames(
+    entries: List<AdjustStripEntry>,
+    visibleIndices: List<Int>
+): List<String> =
+    visibleIndices.flatMap { listOf(it - 1, it, it + 1) }
+        .filter { it in entries.indices }
+        .mapNotNull { (entries[it] as? AdjustStripEntry.Adjustment)?.specName }
+        .distinct()
+
 /** Tab-chip label for a section. */
 fun adjustTabLabel(tab: AdjustTab): String = when (tab) {
     AdjustTab.ADJUSTMENTS -> "ADJUSTMENTS"
@@ -1020,7 +1038,8 @@ fun AdjustmentsPanel(
     personFound: Boolean,
     adjustThumbs: Map<String, Bitmap>,
     maskThumbs: Map<AdjustMask, Bitmap>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onVisibleAdjustThumbs: (List<String>) -> Unit = {}
 ) {
     // v0.2.3: the Adjustments panel is ONE continuous strip, like Looks
     // in v0.2.2 — no more six swapped panels. The strip flows through
@@ -1070,6 +1089,23 @@ fun AdjustmentsPanel(
     LaunchedEffect(activeSection) {
         val tabIdx = AdjustTab.values().indexOf(activeSection).coerceAtLeast(0)
         if (tabState.firstVisibleItemIndex != tabIdx) tabState.animateScrollToItem(tabIdx)
+    }
+    // Lazy adjustment thumbnails (v0.2.11 patch, same pattern as
+    // Looks): report visible strip items (plus immediate neighbours)
+    // so only those 18 demo renders happen, on demand and cached.
+    // Opening the editor — or never opening Adjustments — renders
+    // none of them; items outside the viewport keep the dark
+    // placeholder until scrolled into view. rememberUpdatedState so
+    // the long-lived effect always calls the current photo's
+    // requester, never a stale capture from an earlier composition.
+    val currentOnVisibleAdjustThumbs by rememberUpdatedState(onVisibleAdjustThumbs)
+    LaunchedEffect(stripState, entries) {
+        snapshotFlow { stripState.layoutInfo.visibleItemsInfo.map { it.index } }
+            .collect { indices ->
+                if (indices.isEmpty()) return@collect
+                val names = visibleAdjustThumbNames(entries, indices)
+                if (names.isNotEmpty()) currentOnVisibleAdjustThumbs(names)
+            }
     }
     Column(modifier = modifier.background(PanelBg)) {
         // Mask selector (Express Full / Subject / Background), with
