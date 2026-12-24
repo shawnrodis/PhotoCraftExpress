@@ -81,6 +81,14 @@ Older version notes live on the
 Recent work focused on the continuous Looks and Adjustments strips, live
 slider previews, and crop handles that track your finger while zoomed.
 
+v0.2.11 (2026-12-24): automatic updates as described above, plus a
+smaller arm64 download (the universal APK is still published, so older
+copies update normally). Also faster: thumbnails decode at display
+size with a byte-bounded cache, collage previews render off the main
+thread, the editor stops re-copying the source photo for its thumbnail
+strips, and diagnostics logging no longer does disk I/O on the main
+thread.
+
 Patch (2026-12-21): v0.2.10 re-uploaded with a new app icon (same fox,
 dark charcoal background to match my other apps). No other changes.
 
@@ -89,14 +97,6 @@ Android adaptive icons — the fox now sits inside the safe zone on the
 dark charcoal background, so launcher masks (circle, squircle, rounded
 square) no longer clip its tails. Legacy and round icons got the same
 inset treatment. No other changes.
-
-v0.2.11 (2026-12-24): automatic updates as described above, plus a
-smaller arm64 download (the universal APK is still published, so older
-copies update normally). Also faster: thumbnails decode at display
-size with a byte-bounded cache, collage previews render off the main
-thread, the editor stops re-copying the source photo for its thumbnail
-strips, and diagnostics logging no longer does disk I/O on the main
-thread.
 
 ## Building
 
