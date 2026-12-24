@@ -175,12 +175,15 @@ object UpdateChecker {
     /** ABI offset in the versionCode scheme (base*10 + offset,
      *  from v0.2.11): universal +0, arm64 split +1. Null when the
      *  asset name is not one of ours. */
-    fun assetAbiOffset(assetName: String): Int? = when {
-        assetName.endsWith("_arm64-v8a.apk") &&
-            fingerprintVersion(assetName) != null -> 1
-        assetName.endsWith(".apk") && !assetName.contains("_") &&
-            fingerprintVersion(assetName) != null -> 0
-        else -> null
+    fun assetAbiOffset(assetName: String): Int? {
+        if (fingerprintVersion(assetName) == null) return null
+        val rest = assetName.removePrefix("PhotoCraftExpress_v")
+        return when {
+            rest.endsWith("_arm64-v8a.apk") -> 1
+            rest.endsWith(".apk") &&
+                !rest.removeSuffix(".apk").contains("_") -> 0
+            else -> null
+        }
     }
 
     /**
