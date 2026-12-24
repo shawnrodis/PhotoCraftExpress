@@ -98,6 +98,15 @@ detected, including while editing or in fullscreen. Only the
 installer prompt still waits out editing/fullscreen and my
 Tue–Sat 12:30–9pm ET work hours. Manual buttons unchanged.
 
+Patch (2026-12-24): v0.2.11 re-uploaded again after an
+auto-install audit. Downloads now fail closed (no published
+SHA-256 digest, no install) and the downloaded APK must really
+be this app at the promised version. A permission-blocked
+install attempt no longer starts the 24-hour presentation
+cooldown. If a new build crash-loops on its first launches, the
+saved previous build is re-presented automatically when Android
+allows it (same-version patch only; Android refuses downgrades).
+
 Patch (2026-12-21): v0.2.10 re-uploaded with a new app icon (same fox,
 dark charcoal background to match my other apps). No other changes.
 

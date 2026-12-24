@@ -249,6 +249,17 @@ object Diagnostics {
         return uri.lastPathSegment ?: "unknown"
     }
 
+    /** True (once) if the previous process died on an uncaught crash. */
+    fun consumeCrashMarker(context: Context): Boolean = try {
+        val marker = java.io.File(
+            context.applicationContext.filesDir, "update-crash.marker")
+        val existed = marker.isFile
+        if (existed) marker.delete()
+        existed
+    } catch (e: Exception) {
+        false
+    }
+
     private fun installCrashHandler() {
         synchronized(lock) {
             if (crashHandlerInstalled) return
@@ -256,6 +267,15 @@ object Diagnostics {
         }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            // Crash marker for the updater's first-launch watch:
+            // the next launch tells a crash-looping new build
+            // apart from a quick close. Only a real crash counts.
+            try {
+                appContext?.let {
+                    java.io.File(it.filesDir, "update-crash.marker")
+                        .writeText("crash")
+                }
+            } catch (e: Exception) { /* never mask the crash */ }
             // Synchronous append: the line is on disk before the
             // process goes away. Then hand off to the handler that
             // was there before (the system's crash dialog / death).

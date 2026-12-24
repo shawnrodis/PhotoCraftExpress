@@ -181,8 +181,9 @@ class UpdateCheckerTest {
             assetDigest = "sha256:${sha256(bytes)}"
         )
         assertNull(UpdateChecker.verifyDownload(file, info))
-        // No digest published: size + header still verified, passes.
-        assertNull(UpdateChecker.verifyDownload(file, info.copy(assetDigest = "")))
+        // No digest published: fail closed, never install.
+        assertNotNull(UpdateChecker.verifyDownload(file, info.copy(assetDigest = "")))
+        assertNotNull(UpdateChecker.verifyDownload(file, info.copy(assetDigest = "md5:abc")))
     }
 
     @Test
@@ -212,6 +213,42 @@ class UpdateCheckerTest {
                 page,
                 info.copy(assetSize = html.size.toLong(), assetDigest = "sha256:${sha256(html)}")
             )
+        )
+    }
+
+    @Test
+    fun archiveMustBeThisAppAtPromisedVersion() {
+        val pkg = "com.shawnrodis.photocraftexpress"
+        assertTrue(UpdateChecker.archiveMatches(pkg, "0.2.11", pkg, "0.2.11"))
+        assertFalse(UpdateChecker.archiveMatches("com.evil", "0.2.11", pkg, "0.2.11"))
+        assertFalse(UpdateChecker.archiveMatches(pkg, "0.2.10", pkg, "0.2.11"))
+        assertFalse(UpdateChecker.archiveMatches(null, "0.2.11", pkg, "0.2.11"))
+        assertFalse(UpdateChecker.archiveMatches(pkg, null, pkg, "0.2.11"))
+    }
+
+    @Test
+    fun firstLaunchCrashWatchRollsBackAfterTwoCrashes() {
+        val f = fp("0.2.11")
+        assertEquals(
+            UpdateChecker.FirstLaunchAction.NONE,
+            UpdateChecker.firstLaunchAction("", 5, true)
+        )
+        assertEquals(
+            UpdateChecker.FirstLaunchAction.WATCHING,
+            UpdateChecker.firstLaunchAction(f, 0, false)
+        )
+        assertEquals(
+            UpdateChecker.FirstLaunchAction.WATCHING,
+            UpdateChecker.firstLaunchAction(f, 0, true)
+        )
+        assertEquals(
+            UpdateChecker.FirstLaunchAction.ROLLBACK,
+            UpdateChecker.firstLaunchAction(f, 1, true)
+        )
+        // Quick closes without a crash never roll back.
+        assertEquals(
+            UpdateChecker.FirstLaunchAction.WATCHING,
+            UpdateChecker.firstLaunchAction(f, 1, false)
         )
     }
 

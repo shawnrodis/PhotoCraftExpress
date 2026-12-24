@@ -146,6 +146,40 @@ private fun AppRoot() {
         mutableStateOf(UpdateChecker.pendingChangelog(context, BuildConfig.VERSION_NAME))
     }
     LaunchedEffect(Unit) {
+        // First-launch crash watch: a new build that crash-loops
+        // rolls back automatically (same-version patch only —
+        // Android refuses downgrades); a healthy launch clears it.
+        val firstLaunch = withContext(Dispatchers.IO) {
+            UpdateChecker.checkFirstLaunch(context)
+        }
+        when (firstLaunch) {
+            UpdateChecker.FirstLaunchAction.ROLLBACK -> {
+                if (UpdateChecker.canRollback(context) &&
+                    context.packageManager.canRequestPackageInstalls()
+                ) {
+                    UpdateChecker.recordStatus(
+                        context,
+                        "this build kept crashing on launch; rolling back to the previous build"
+                    )
+                    UpdateChecker.installRollback(context)
+                } else {
+                    UpdateChecker.recordStatus(
+                        context,
+                        "this build kept crashing on launch; Android will not install the previous build over it, so it cannot roll back automatically (see About > Diagnostics)"
+                    )
+                }
+            }
+            UpdateChecker.FirstLaunchAction.WATCHING -> {
+                val watchFp = UpdateChecker.firstLaunchWatchFingerprint(context)
+                launch {
+                    delay(15_000L)
+                    if (UpdateChecker.firstLaunchWatchFingerprint(context) == watchFp) {
+                        UpdateChecker.clearFirstLaunch(context)
+                    }
+                }
+            }
+            UpdateChecker.FirstLaunchAction.NONE -> {}
+        }
         val seed = UpdateChecker.deviceSeed(context)
         delay(UpdateChecker.initialDelayMs(seed))
         var failures = 0
@@ -239,14 +273,19 @@ private fun AppRoot() {
                             }
                             UpdateChecker.recordPendingInstall(context, latest.fingerprint)
                             UpdateChecker.recordPendingChangelog(context, latest)
-                            UpdateChecker.recordAutoPresented(context, latest.fingerprint)
                             if (UpdateChecker.installApk(context, file)) {
+                                // Cooldown starts only once the
+                                // installer really presented: a
+                                // permission-blocked attempt must
+                                // not silence this build for a day.
+                                UpdateChecker.recordAutoPresented(context, latest.fingerprint)
                                 UpdateChecker.recordStatus(
                                     context,
                                     "${latest.versionName} ready — confirm in the system installer"
                                 )
                             } else {
                                 UpdateChecker.clearPendingInstall(context)
+                                UpdateChecker.clearChangelog(context)
                                 UpdateChecker.recordStatus(
                                     context,
                                     "${latest.versionName} downloaded; allow installing unknown apps to finish"
@@ -544,6 +583,7 @@ private fun AppRoot() {
                                 UpdateChecker.recordPendingChangelog(context, info)
                                 if (!UpdateChecker.installApk(context, file)) {
                                     UpdateChecker.clearPendingInstall(context)
+                                    UpdateChecker.clearChangelog(context)
                                     Toast.makeText(
                                         context,
                                         "Allow installing unknown apps, then tap Download again.",

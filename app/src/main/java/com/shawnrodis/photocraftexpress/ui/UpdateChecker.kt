@@ -64,7 +64,14 @@ import kotlin.random.Random
  * check bypasses all of that. Before installing, the current APK
  * is stashed for rollback; Android refuses downgrades, so rollback
  * only works to a same-or-higher versionCode build (in practice a
- * same-version patch). A dismissible changelog note is shown once
+ * same-version patch). If the new build crash-loops on its first
+ * launches (two uncaught crashes before one launch stays healthy
+ * ~15 seconds), the stashed build is re-presented automatically
+ * when Android allows it; otherwise that limit is logged and
+ * shown in the status line instead of wiping data to force it.
+ * Downloads fail closed: no published SHA-256 digest, no install,
+ * and the downloaded archive must really be this app at the
+ * promised version. A dismissible changelog note is shown once
  * after the new build is actually installed.
  */
 object UpdateChecker {
@@ -87,6 +94,8 @@ object UpdateChecker {
     private const val KEY_ROLLBACK_VERSION = "update_rollback_version"
     private const val KEY_ROLLBACK_CODE = "update_rollback_code"
     private const val KEY_ROLLBACK_WITNESS = "update_rollback_witness"
+    private const val KEY_FIRST_LAUNCH_FP = "update_first_launch_fingerprint"
+    private const val KEY_FIRST_LAUNCH_ATTEMPTS = "update_first_launch_attempts"
 
     data class ReleaseInfo(
         val tag: String,
@@ -469,10 +478,102 @@ object UpdateChecker {
         ) {
             Diagnostics.log("update", "install confirmed for ${fingerprintVersion(pending)}; baselined")
             recordInstalled(context, pending)
+            // Arm the first-launch crash watch for this build.
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY_FIRST_LAUNCH_FP, pending)
+                .putInt(KEY_FIRST_LAUNCH_ATTEMPTS, 0)
+                .apply()
         } else {
             Diagnostics.log("update", "pending install not confirmed (installer cancelled?); dropped")
         }
         clearPendingInstall(context)
+    }
+
+    enum class FirstLaunchAction { NONE, WATCHING, ROLLBACK }
+
+    /** Pure first-launch decision: two crash launches before one
+     *  healthy launch means roll back; a quick close never counts. */
+    fun firstLaunchAction(
+        watchFingerprint: String,
+        attempts: Int,
+        crashed: Boolean
+    ): FirstLaunchAction {
+        if (watchFingerprint.isEmpty()) return FirstLaunchAction.NONE
+        val after = attempts + if (crashed) 1 else 0
+        return if (after >= 2) FirstLaunchAction.ROLLBACK
+        else FirstLaunchAction.WATCHING
+    }
+
+    fun firstLaunchWatchFingerprint(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_FIRST_LAUNCH_FP, "") ?: ""
+
+    fun clearFirstLaunch(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(KEY_FIRST_LAUNCH_FP)
+            .remove(KEY_FIRST_LAUNCH_ATTEMPTS)
+            .apply()
+    }
+
+    /**
+     * Settles the first-launch watch for this opening. ROLLBACK
+     * means the new build crash-looped: the caller presents the
+     * stashed previous build (same-or-higher versionCode only).
+     * WATCHING means the caller should clear the watch once this
+     * launch has stayed healthy ~15 seconds.
+     */
+    fun checkFirstLaunch(context: Context): FirstLaunchAction {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val watchFp = prefs.getString(KEY_FIRST_LAUNCH_FP, "") ?: ""
+        val crashed = Diagnostics.consumeCrashMarker(context)
+        val attempts = prefs.getInt(KEY_FIRST_LAUNCH_ATTEMPTS, 0)
+        val action = firstLaunchAction(watchFp, attempts, crashed)
+        when (action) {
+            FirstLaunchAction.ROLLBACK -> {
+                Diagnostics.log(
+                    "update",
+                    "new build crashed on first launches; rolling back if Android allows"
+                )
+                clearFirstLaunch(context)
+            }
+            FirstLaunchAction.WATCHING -> {
+                prefs.edit()
+                    .putInt(
+                        KEY_FIRST_LAUNCH_ATTEMPTS,
+                        attempts + if (crashed) 1 else 0
+                    )
+                    .apply()
+            }
+            FirstLaunchAction.NONE -> {}
+        }
+        return action
+    }
+
+    /** True when a downloaded archive really is this app at the
+     *  version the release promised — never a swapped asset. */
+    fun archiveMatches(
+        archivePackage: String?,
+        archiveVersion: String?,
+        expectedPackage: String,
+        expectedVersion: String
+    ): Boolean =
+        archivePackage == expectedPackage &&
+            archiveVersion != null &&
+            compareVersions(archiveVersion, expectedVersion) == 0
+
+    private fun archiveProblem(context: Context, file: File, info: ReleaseInfo): String? {
+        val archive = try {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+        } catch (e: Exception) {
+            null
+        }
+        return if (archiveMatches(
+                archive?.packageName, archive?.versionName,
+                context.packageName, info.versionName
+            )
+        ) null
+        else "Downloaded APK is not PhotoCraft Express ${info.versionName}."
     }
 
     /**
@@ -607,7 +708,8 @@ object UpdateChecker {
     /**
      * Verifies a downloaded APK before anything runs it: exact asset
      * name, APK (zip) header, exact size (when known), and SHA-256
-     * against GitHub's published digest (when present). Null when OK,
+     * against GitHub's published digest — required, fail-closed:
+     * no digest, no install. Null when OK,
      * otherwise a short reason. A redirect/error page or a
      * truncated/tampered file must never reach the installer.
      */
@@ -629,8 +731,12 @@ object UpdateChecker {
         if (info.assetSize > 0 && file.length() != info.assetSize) {
             return "Downloaded APK size does not match the release asset."
         }
-        val wantSha = info.assetDigest.trim().removePrefix("sha256:")
-        if (wantSha.isNotEmpty() && !sha256Hex(file).equals(wantSha, ignoreCase = true)) {
+        val wantSha = info.assetDigest.trim().lowercase()
+            .removePrefix("sha256:")
+        if (wantSha.length != 64 || wantSha.any { it !in '0'..'9' && it !in 'a'..'f' }) {
+            return "This release has no SHA-256 digest to verify against, so it was not installed."
+        }
+        if (!sha256Hex(file).equals(wantSha, ignoreCase = true)) {
             return "Downloaded APK SHA-256 does not match GitHub's digest."
         }
         return null
@@ -657,7 +763,9 @@ object UpdateChecker {
         try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val file = File(dir, info.assetName.ifEmpty { expectedAssetName(info.versionName) })
-            if (file.isFile && verifyDownload(file, info) == null) {
+            if (file.isFile && verifyDownload(file, info) == null &&
+                archiveProblem(context, file, info) == null
+            ) {
                 Diagnostics.log("update", "download reused verified cache: ${file.name}")
                 return@withContext file
             }
@@ -689,6 +797,7 @@ object UpdateChecker {
                 return@withContext null
             }
             val problem = verifyDownload(file, info)
+                ?: archiveProblem(context, file, info)
             if (problem != null) {
                 Diagnostics.error("update", "download verification failed: $problem")
                 file.delete()
