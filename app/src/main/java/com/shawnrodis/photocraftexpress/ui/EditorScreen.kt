@@ -159,7 +159,10 @@ fun EditorScreen(
     onBack: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
     onReinstall: () -> Unit = {},
-    onCaptureScreen: () -> Unit = {}
+    onCaptureScreen: () -> Unit = {},
+    onCaptureAll: () -> Unit = {},
+    // Screenshot tour opens the editor straight on a given tool.
+    initialTool: EditorTool = EditorTool.Looks
 ) {
     // Source bitmap + preview/thumbnail bases arrive prepared off
     // the main thread (BitmapBridge.prepareEditorOpen); first
@@ -209,7 +212,7 @@ fun EditorScreen(
     }
 
     // --- Tool / panel state -------------------------------------------
-    var tool by remember { mutableStateOf(EditorTool.Looks) }
+    var tool by remember { mutableStateOf(initialTool) }
     var adjustTab by remember { mutableStateOf(AdjustTab.ADJUSTMENTS) }
     var cropTab by remember { mutableStateOf(CropTab.ASPECT) }
     var aspectSel by remember { mutableStateOf<AspectSel>(AspectSel.Original) }
@@ -1138,6 +1141,10 @@ fun EditorScreen(
                         onClick = { menuOpen = false; onCaptureScreen() }
                     )
                     DropdownMenuItem(
+                        text = { Text("Capture all sections") },
+                        onClick = { menuOpen = false; onCaptureAll() }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Reset edits") },
                         onClick = { menuOpen = false; resetEdits() }
                     )
@@ -1790,7 +1797,8 @@ fun EditorScreen(
             onDismiss = { showAbout = false },
             onCheckForUpdates = { showAbout = false; onCheckForUpdates() },
             onReinstall = { showAbout = false; onReinstall() },
-            onCaptureScreen = { showAbout = false; onCaptureScreen() }
+            onCaptureScreen = { showAbout = false; onCaptureScreen() },
+            onCaptureAll = { showAbout = false; onCaptureAll() }
         )
     }
 }
@@ -2185,7 +2193,8 @@ private fun AboutDialog(
     onDismiss: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onReinstall: () -> Unit = {},
-    onCaptureScreen: () -> Unit = {}
+    onCaptureScreen: () -> Unit = {},
+    onCaptureAll: () -> Unit = {}
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2230,6 +2239,9 @@ private fun AboutDialog(
                 }
                 TextButton(onClick = onCaptureScreen) {
                     Text("Screenshot", maxLines = 1, softWrap = false)
+                }
+                TextButton(onClick = onCaptureAll) {
+                    Text("Capture all sections", maxLines = 1, softWrap = false)
                 }
             }
         }

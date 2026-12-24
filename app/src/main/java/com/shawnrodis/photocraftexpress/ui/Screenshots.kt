@@ -22,19 +22,40 @@ import kotlin.coroutines.resumeWithException
  * Screenshot capture, mirroring the owner's other apps: save a picture
  * of the current screen to the Downloads folder with a stable name
  * (photocraft-home.png / photocraft-editor.png), overwritten each run.
- * The editor's tool panels are captured one at a time from the editor
- * menu, since the editor needs a photo loaded.
+ *
+ * "Capture all sections" (About dialog / editor menu) walks [TOUR]
+ * on its own: home, the editor on Looks, the editor on Adjustments,
+ * then Collage — all showing the built-in [SamplePhoto] instead of
+ * the real library, so the captures carry no personal data and need
+ * no manual setup. Each stop waits [TourStep.settleMs] for its
+ * thumbnails/preview to render, captures to Downloads, and moves on;
+ * the screen the user was on comes back at the end.
  */
 object Screenshots {
+
+    /** One stop of the capture-all tour. [settleMs] covers the
+     *  async thumbnail/preview renders that surface does. */
+    data class TourStep(val section: String, val fileName: String, val settleMs: Long)
+
+    val TOUR: List<TourStep> = listOf(
+        TourStep("home", "photocraft-home.png", 900),
+        TourStep("looks", "photocraft-editor.png", 3500),
+        TourStep("adjustments", "photocraft-adjustments.png", 4000),
+        TourStep("collage", "photocraft-collage.png", 2500)
+    )
 
     /**
      * Captures the activity window after a short settle delay (so any
      * dialog/menu that triggered this has closed) and saves it as
      * [name] in Downloads. Returns true on success.
      */
-    suspend fun captureScreen(activity: Activity, name: String): Boolean {
+    suspend fun captureScreen(
+        activity: Activity,
+        name: String,
+        settleMs: Long = 600
+    ): Boolean {
         return try {
-            delay(600)
+            delay(settleMs)
             val bitmap = captureWindow(activity)
             savePng(activity, bitmap, name)
             bitmap.recycle()

@@ -95,6 +95,9 @@ android {
         // Unit tests touch Android stubs (e.g. Log via ExifInterface);
         // return defaults instead of throwing "not mocked".
         unitTests.isReturnDefaultValues = true
+        // Screenshot rendering (ScreenshotTest, Robolectric) needs
+        // the merged resources; harmless for the plain unit tests.
+        unitTests.isIncludeAndroidResources = true
     }
     packaging {
         resources {
@@ -149,6 +152,13 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
+    // README screenshots: Robolectric native graphics renders the
+    // real Compose surfaces on the JVM (no emulator, no phone), so
+    // tools/screenshots.sh can regenerate assets/screenshots/.
+    // Test-only; nothing here ships in the APK.
+    testImplementation("org.robolectric:robolectric:4.14")
+    testImplementation(platform("androidx.compose:compose-bom:2024.09.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     // Real org.json for unit tests (the Android stub jar throws).
     testImplementation("org.json:json:20240303")
 }
@@ -163,4 +173,19 @@ android.applicationVariants.all {
                 .versionCodeOverride = 141
         }
     }
+}
+
+// Screenshot generation is opt-in (tools/screenshots.sh passes
+// -PphotocraftScreenshots=true); a plain unit-test run skips it.
+tasks.withType<Test>().configureEach {
+    systemProperty(
+        "photocraft.screenshots",
+        providers.gradleProperty("photocraftScreenshots").orElse("false").get()
+    )
+    systemProperty(
+        "photocraft.screenshotDir",
+        providers.gradleProperty("photocraftScreenshotDir")
+            .orElse(layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
+            .get()
+    )
 }

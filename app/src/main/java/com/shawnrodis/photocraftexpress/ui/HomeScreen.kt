@@ -79,6 +79,10 @@ fun HomeScreen(
     onCheckForUpdates: () -> Unit = {},
     onReinstall: () -> Unit = {},
     onCaptureScreen: () -> Unit = {},
+    onCaptureAll: () -> Unit = {},
+    // Screenshot tour only: thumbnails supplied directly instead of
+    // loaded from the library, keyed by the demo photos' URIs.
+    demoThumbnails: Map<Uri, Bitmap>? = null,
     modifier: Modifier = Modifier
 ) {
     var searchOpen by remember { mutableStateOf(false) }
@@ -214,7 +218,8 @@ fun HomeScreen(
                     UriThumbnail(
                         lastPhotoUri,
                         Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)),
-                        sizePx = with(density) { 52.dp.roundToPx() }
+                        sizePx = with(density) { 52.dp.roundToPx() },
+                        demoBitmap = demoThumbnails?.get(lastPhotoUri)
                     )
                     Spacer(Modifier.width(12.dp))
                     Column {
@@ -278,7 +283,8 @@ fun HomeScreen(
                             Modifier
                                 .aspectRatio(1f)
                                 .clickable { onOpenPhoto(item.uri) },
-                            sizePx = gridThumbPx
+                            sizePx = gridThumbPx,
+                            demoBitmap = demoThumbnails?.get(item.uri)
                         )
                     }
                 }
@@ -321,6 +327,9 @@ fun HomeScreen(
                     TextButton(
                         onClick = { showCredits = false; onCaptureScreen() }
                     ) { Text("Screenshot", maxLines = 1, softWrap = false) }
+                    TextButton(
+                        onClick = { showCredits = false; onCaptureAll() }
+                    ) { Text("Capture all sections", maxLines = 1, softWrap = false) }
                 }
             }
         )
@@ -328,13 +337,18 @@ fun HomeScreen(
 }
 
 @Composable
-private fun UriThumbnail(uri: Uri, modifier: Modifier = Modifier, sizePx: Int = 360) {
+private fun UriThumbnail(
+    uri: Uri,
+    modifier: Modifier = Modifier,
+    sizePx: Int = 360,
+    demoBitmap: Bitmap? = null
+) {
     val context = LocalContext.current
-    var bmp by remember(uri, sizePx) {
-        mutableStateOf(PhotoRepository.cachedThumbnail(uri, sizePx))
+    var bmp by remember(uri, sizePx, demoBitmap) {
+        mutableStateOf(demoBitmap ?: PhotoRepository.cachedThumbnail(uri, sizePx))
     }
     LaunchedEffect(uri, sizePx) {
-        if (bmp == null) {
+        if (bmp == null && demoBitmap == null) {
             bmp = withContext(Dispatchers.IO) {
                 PhotoRepository.loadThumbnail(context, uri, sizePx)
             }

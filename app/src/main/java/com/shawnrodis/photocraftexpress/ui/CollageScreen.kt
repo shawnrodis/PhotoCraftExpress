@@ -61,6 +61,9 @@ import kotlin.math.max
 fun CollageScreen(
     uris: List<Uri>,
     onBack: () -> Unit,
+    // Screenshot tour only: bitmaps supplied directly, nothing is
+    // loaded from (or saved back to) the library.
+    demoBitmaps: List<Bitmap>? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -72,7 +75,11 @@ fun CollageScreen(
     var background by remember { mutableStateOf(-0x1000000) }
     var busy by remember { mutableStateOf(false) }
 
-    LaunchedEffect(uris) {
+    LaunchedEffect(uris, demoBitmaps) {
+        if (demoBitmaps != null) {
+            bitmaps = demoBitmaps
+            return@LaunchedEffect
+        }
         bitmaps = withContext(Dispatchers.IO) {
             uris.take(CollageMath.MAX_PHOTOS).mapNotNull { uri ->
                 BitmapBridge.loadImage(context, uri, maxLongEdge = 1600, logLabel = "collage open")
@@ -186,7 +193,7 @@ fun CollageScreen(
             Spacer(Modifier.height(8.dp))
             Row(Modifier.padding(horizontal = 16.dp)) {
                 Button(
-                    enabled = !busy && bitmaps.isNotEmpty(),
+                    enabled = !busy && bitmaps.isNotEmpty() && uris.isNotEmpty(),
                     onClick = {
                         busy = true
                         scope.launch {
@@ -209,7 +216,7 @@ fun CollageScreen(
                 ) { Text("Save") }
                 Spacer(Modifier.padding(horizontal = 6.dp))
                 Button(
-                    enabled = !busy && bitmaps.isNotEmpty(),
+                    enabled = !busy && bitmaps.isNotEmpty() && uris.isNotEmpty(),
                     onClick = {
                         busy = true
                         scope.launch {

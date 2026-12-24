@@ -153,7 +153,9 @@ object FaceAnalysis {
                 }
                 DetectedFace(rect, lmMap, box.width() / w)
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Throwable, not just Exception: a native model that
+            // fails to load (Error) is still just "no result".
             emptyList()
         }
         var personMask: PixelImage? = null
@@ -174,7 +176,7 @@ object FaceAnalysis {
             }
             personMask = PixelImage(px, mw, mh)
             personFound = maxConf > 0.5f
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             personMask = null
         }
         Result(faces, personMask, personFound)

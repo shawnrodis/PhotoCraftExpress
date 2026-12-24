@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,7 +51,10 @@ import com.shawnrodis.photocraftexpress.ui.EditorScreen
 import com.shawnrodis.photocraftexpress.ui.HomeScreen
 import com.shawnrodis.photocraftexpress.ui.PhotoItem
 import com.shawnrodis.photocraftexpress.ui.PhotoCraftExpressTheme
+import com.shawnrodis.photocraftexpress.ui.EditorTool
 import com.shawnrodis.photocraftexpress.ui.PhotoRepository
+import com.shawnrodis.photocraftexpress.ui.SamplePhoto
+import com.shawnrodis.photocraftexpress.ui.Screenshots
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.shawnrodis.photocraftexpress.ui.UpdateChecker
@@ -425,6 +429,83 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
         }
     }
 
+    // Capture all sections: walks Screenshots.TOUR (home, editor
+    // Looks, editor Adjustments, collage) showing the built-in
+    // sample photo instead of the real library, saving each stop
+    // to Downloads under a stable name. The tour only overrides
+    // what is on screen — the photo/collage underneath is left
+    // exactly as it was and comes back when the tour ends.
+    var tourStep by remember { mutableStateOf<Int?>(null) }
+    var tourPrepared by remember { mutableStateOf<BitmapBridge.PreparedEditor?>(null) }
+    var tourPhotos by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
+    var tourThumbs by remember {
+        mutableStateOf<Map<Uri, android.graphics.Bitmap>>(emptyMap())
+    }
+    var tourCollage by remember {
+        mutableStateOf<List<android.graphics.Bitmap>>(emptyList())
+    }
+
+    fun captureAllSections() {
+        if (tourStep != null) return
+        scope.launch {
+            val data = withContext(Dispatchers.Default) {
+                val demoPhotos = (0 until 12).map { i ->
+                    PhotoItem(
+                        i.toLong(),
+                        Uri.parse("photocraft-sample://photo/$i"),
+                        "Sample ${i + 1}.jpg"
+                    )
+                }
+                ScreenshotTourData(
+                    prepared = BitmapBridge.prepareEditorOpen(SamplePhoto.paint()),
+                    photos = demoPhotos,
+                    thumbs = demoPhotos.mapIndexed { i, item ->
+                        item.uri to BitmapBridge.toBitmap(
+                            SamplePhoto.paint(480, 480, variant = i)
+                        )
+                    }.toMap(),
+                    collage = (0 until 4).map { i ->
+                        BitmapBridge.toBitmap(
+                            SamplePhoto.paint(720, 540, variant = i + 1)
+                        )
+                    }
+                )
+            }
+            val prepared = data.prepared
+            val demoPhotos = data.photos
+            val thumbs = data.thumbs
+            val collage = data.collage
+            tourPrepared = prepared
+            tourPhotos = demoPhotos
+            tourThumbs = thumbs
+            tourCollage = collage
+            Diagnostics.log("screenshot", "capture-all started")
+            tourStep = 0
+        }
+    }
+
+    LaunchedEffect(tourStep) {
+        val step = tourStep ?: return@LaunchedEffect
+        val plan = Screenshots.TOUR[step]
+        val activity = context as? android.app.Activity
+        val ok = activity != null &&
+            Screenshots.captureScreen(activity, plan.fileName, plan.settleMs)
+        Diagnostics.log(
+            "screenshot",
+            "capture-all ${plan.section} ${if (ok) "saved ${plan.fileName}" else "failed"}"
+        )
+        if (step + 1 < Screenshots.TOUR.size) {
+            tourStep = step + 1
+        } else {
+            tourStep = null
+            Toast.makeText(
+                context,
+                "Saved ${Screenshots.TOUR.size} screenshots to Downloads.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     fun manualUpdateCheck() {
         scope.launch {
             val latest = UpdateChecker.fetchLatest(context)
@@ -525,6 +606,43 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
     }
 
     when {
+        tourStep != null -> {
+            when (Screenshots.TOUR[tourStep!!].section) {
+                "home" -> HomeScreen(
+                    photos = tourPhotos,
+                    permissionGranted = true,
+                    lastPhotoUri = tourPhotos.firstOrNull()?.uri,
+                    onRequestPermission = {},
+                    onPickPhoto = {},
+                    onPickCollage = {},
+                    onOpenPhoto = {},
+                    demoThumbnails = tourThumbs
+                )
+                "looks", "adjustments" -> {
+                    val section = Screenshots.TOUR[tourStep!!].section
+                    // Fresh editor per stop so the tool really is
+                    // the one the stop names.
+                    key(section) {
+                        EditorScreen(
+                            prepared = tourPrepared!!,
+                            sourceUri = Uri.parse("photocraft-sample://photo/0"),
+                            onBack = {},
+                            initialTool = if (section == "adjustments") {
+                                EditorTool.Adjustments
+                            } else {
+                                EditorTool.Looks
+                            }
+                        )
+                    }
+                }
+                else -> CollageScreen(
+                    uris = emptyList(),
+                    onBack = {},
+                    demoBitmaps = tourCollage
+                )
+            }
+        }
+
         collageUris.isNotEmpty() -> {
             CollageScreen(
                 uris = collageUris,
@@ -540,7 +658,8 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
                 onBack = { editingUri = null },
                 onCheckForUpdates = { manualUpdateCheck() },
                 onReinstall = { reinstallPatch() },
-                onCaptureScreen = { captureScreen("photocraft-editor.png") }
+                onCaptureScreen = { captureScreen("photocraft-editor.png") },
+                onCaptureAll = { captureAllSections() }
             )
         }
 
@@ -571,13 +690,14 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
             onOpenPhoto = { openPhoto(it) },
             onCheckForUpdates = { manualUpdateCheck() },
             onReinstall = { reinstallPatch() },
-            onCaptureScreen = { captureScreen("photocraft-home.png") }
+            onCaptureScreen = { captureScreen("photocraft-home.png") },
+            onCaptureAll = { captureAllSections() }
         )
     }
 
     // Dismissible changelog note, shown once after an update lands.
     val notes = changelog
-    if (notes != null) {
+    if (notes != null && tourStep == null) {
         AlertDialog(
             onDismissRequest = {
                 UpdateChecker.clearChangelog(context)
@@ -601,7 +721,7 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
     // Update dialog (manual check / reinstall, or auto-download
     // blocked on the unknown-apps permission).
     val info = updateInfo
-    if (info != null) {
+    if (info != null && tourStep == null) {
         AlertDialog(
             onDismissRequest = {
                 if (!downloadingUpdate) {
@@ -699,3 +819,11 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
         )
     }
 }
+
+/** Everything the capture-all tour paints before it starts. */
+private class ScreenshotTourData(
+    val prepared: BitmapBridge.PreparedEditor,
+    val photos: List<PhotoItem>,
+    val thumbs: Map<Uri, android.graphics.Bitmap>,
+    val collage: List<android.graphics.Bitmap>
+)

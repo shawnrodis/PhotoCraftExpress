@@ -1,0 +1,33 @@
+# Regenerate the README screenshots on demand: renders home, the
+# editor (Looks + Adjustments) and Collage on the JVM with the
+# built-in sample photo and uploads the PNGs as a run artifact.
+# Commit the downloaded PNGs to assets/screenshots/ to publish.
+name: Screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Render screenshots
+        run: |
+          chmod +x gradlew tools/screenshots.sh
+          ./tools/screenshots.sh
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoCraftExpress-screenshots
+          path: assets/screenshots/*.png
+          if-no-files-found: error
