@@ -14,10 +14,6 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import java.time.DayOfWeek
-import java.time.Instant
-import java.time.LocalTime
-import java.time.ZoneId
 import kotlin.random.Random
 
 /**
@@ -53,13 +49,13 @@ import kotlin.random.Random
  * automatically and handed straight to the system installer — no
  * in-app press. Android still shows its own install confirmation;
  * no sideloaded app can install truly silently, and that system
- * prompt is the limit. There is no staged-rollout wait (Shawn,
- * 2026-12-24): a wanted build downloads and verifies as soon as it
- * is detected, even while editing, in fullscreen, or during work
- * hours (Tue-Sat 12:30-21:00 America/New_York) — that work is
- * silent and steals no focus. Only auto-presentation of the
- * system installer (the focus-stealing step) is quietly deferred
- * until a safe moment, and for 24 h after an auto-presented asset
+ * prompt is the limit. There is no staged-rollout wait and no
+ * schedule wait: a wanted build downloads and verifies as soon
+ * as it is detected, even while editing or in fullscreen, at
+ * any hour — that work is silent and steals no focus. Only
+ * auto-presentation of the system installer (the
+ * focus-stealing step) waits out fullscreen (or the app not
+ * being in front), and for 24 h after an auto-presented asset
  * (e.g. the installer was cancelled). The manual About-dialog
  * check bypasses all of that. Before installing, the current APK
  * is stashed for rollback; Android refuses downgrades, so rollback
@@ -195,24 +191,13 @@ object UpdateChecker {
 
     // --- Auto-update policy (pure, unit-tested) ---
 
-    enum class AutoAction { PRESENT, DEFER_QUIET, DEFER_BUSY, DEFER_COOLDOWN }
-
-    /** Work hours: Tue-Sat 12:30-21:00 America/New_York. Auto-install
-     *  presentation waits; checking/downloading state stays quiet. */
-    fun isQuietTime(nowMs: Long): Boolean {
-        val z = Instant.ofEpochMilli(nowMs).atZone(ZoneId.of("America/New_York"))
-        if (z.dayOfWeek !in setOf(
-                DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY,
-                DayOfWeek.FRIDAY, DayOfWeek.SATURDAY
-            )
-        ) return false
-        val t = z.toLocalTime()
-        return !t.isBefore(LocalTime.of(12, 30)) && t.isBefore(LocalTime.of(21, 0))
-    }
+    enum class AutoAction { PRESENT, DEFER_BUSY, DEFER_COOLDOWN }
 
     /** Whether the system installer may be presented right now.
      *  This gates presentation only — downloading and verifying a
-     *  wanted build happen immediately, busy/quiet or not. */
+     *  wanted build happen immediately, busy or not. [busy] is
+     *  fullscreen / app-not-in-front; there is no schedule or
+     *  editing wait. */
     fun autoAction(
         nowMs: Long,
         busy: Boolean,
@@ -223,7 +208,6 @@ object UpdateChecker {
         fingerprint.isNotEmpty() && fingerprint == lastPresentedFingerprint &&
             nowMs - lastPresentedAtMs < 24L * 60 * 60 * 1000 -> AutoAction.DEFER_COOLDOWN
         busy -> AutoAction.DEFER_BUSY
-        isQuietTime(nowMs) -> AutoAction.DEFER_QUIET
         else -> AutoAction.PRESENT
     }
 

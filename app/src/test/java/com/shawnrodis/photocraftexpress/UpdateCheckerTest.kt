@@ -253,39 +253,26 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun quietHoursAreTueSatWorkHoursEastern() {
-        // 2026-12-22 is a Tuesday; 18:00Z = 13:00 EST (quiet).
-        assertTrue(UpdateChecker.isQuietTime(Instant.parse("2026-12-22T18:00:00Z").toEpochMilli()))
-        // Tuesday 12:29 EST not yet, 21:00 EST over.
-        assertFalse(UpdateChecker.isQuietTime(Instant.parse("2026-12-22T17:29:00Z").toEpochMilli()))
-        assertFalse(UpdateChecker.isQuietTime(Instant.parse("2026-12-23T02:00:00Z").toEpochMilli()))
-        // Sunday 2026-12-27 13:00 EST: not quiet. Monday neither.
-        assertFalse(UpdateChecker.isQuietTime(Instant.parse("2026-12-27T18:00:00Z").toEpochMilli()))
-        assertFalse(UpdateChecker.isQuietTime(Instant.parse("2026-12-28T18:00:00Z").toEpochMilli()))
-        // Saturday 2026-12-26 13:00 EST: quiet.
-        assertTrue(UpdateChecker.isQuietTime(Instant.parse("2026-12-26T18:00:00Z").toEpochMilli()))
-    }
-
-    @Test
-    fun autoActionPresentsImmediatelyOutsideQuietDeferrals() {
-        // Sunday 2026-12-27 13:00 EST: no staged-rollout wait, a
-        // build detected right now presents right now.
+    fun autoActionPresentsImmediatelyOutsideFullscreen() {
+        // No staged-rollout or schedule wait: a build detected
+        // right now presents right now, at any hour.
         val now = Instant.parse("2026-12-27T18:00:00Z").toEpochMilli()
         val f = fp("0.2.11")
         assertEquals(
             UpdateChecker.AutoAction.PRESENT,
             UpdateChecker.autoAction(now, false, f, "", 0)
         )
-        // Editing/fullscreen and work hours defer presentation
-        // only (the download already happened by then).
+        // Fullscreen/not-in-front defers presentation only (the
+        // download already happened by then); a weekday
+        // afternoon presents immediately — no schedule wait.
         assertEquals(
             UpdateChecker.AutoAction.DEFER_BUSY,
             UpdateChecker.autoAction(now, true, f, "", 0)
         )
-        val tuesdayShift = Instant.parse("2026-12-22T18:00:00Z").toEpochMilli()
+        val weekdayAfternoon = Instant.parse("2026-12-22T18:00:00Z").toEpochMilli()
         assertEquals(
-            UpdateChecker.AutoAction.DEFER_QUIET,
-            UpdateChecker.autoAction(tuesdayShift, false, f, "", 0)
+            UpdateChecker.AutoAction.PRESENT,
+            UpdateChecker.autoAction(weekdayAfternoon, false, f, "", 0)
         )
         // Already auto-presented this asset an hour ago: 24 h cooldown.
         assertEquals(

@@ -60,13 +60,12 @@ patched build re-uploaded under the same version — downloads
 automatically, is verified against GitHub's published size and SHA-256
 digest, and is handed to the system installer with no in-app tap.
 Android still shows its own install confirmation; no sideloaded app
-can skip that. There is no staged-rollout wait: the download and
-verification run as soon as an update is detected, even while I'm
-editing, in fullscreen, or during my work hours — that part is
-silent and steals no focus. Only presenting the installer waits
-for a safe moment (out of the editor/fullscreen, and outside my
-Tue–Sat 12:30–9pm ET work hours); the About dialog's Check for
-updates and Reinstall / patch buttons bypass all of that. Before updating, the
+can skip that. There is no staged-rollout wait and no schedule
+wait: the download and verification run as soon as an update is
+detected, even while I'm editing or in fullscreen, at any hour —
+that part is silent and steals no focus. Only presenting the
+installer waits out fullscreen; the About dialog's Check for
+updates and Reinstall / patch buttons bypass even that. Before updating, the
 app saves the current build for rollback — Android won't install an
 older version over a newer one, so rollback only undoes a same-version
 patch. A short what's-new note shows once after an update lands.
@@ -106,6 +105,15 @@ install attempt no longer starts the 24-hour presentation
 cooldown. If a new build crash-loops on its first launches, the
 saved previous build is re-presented automatically when Android
 allows it (same-version patch only; Android refuses downgrades).
+
+Patch (2026-12-24): v0.2.11 re-uploaded again with the
+work-schedule deferral removed — a detected update now
+downloads, verifies, and presents the installer right away at
+any hour, editing or not. The only remaining presentation
+deferral is fullscreen. Note: a build installed before this
+patch still applies its old schedule wait to this one update —
+use the About dialog's Check for updates to install it
+immediately, after which no schedule applies.
 
 Patch (2026-12-24): v0.2.11 re-uploaded again with lazy adjustment
 thumbnails. The 18 adjustment demo thumbnails no longer all render

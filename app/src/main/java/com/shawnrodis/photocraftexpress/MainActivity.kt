@@ -33,7 +33,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -127,7 +126,6 @@ private fun AppRoot() {
     // fingerprint, so a same-version patched build is offered too.
     var editingUri by remember { mutableStateOf<Uri?>(null) }
     var collageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
-    val busyEditing by rememberUpdatedState(editingUri != null || collageUris.isNotEmpty())
     var updateInfo by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
     var updateIsPatch by remember { mutableStateOf(false) }
     var downloadingUpdate by remember { mutableStateOf(false) }
@@ -136,11 +134,11 @@ private fun AppRoot() {
     // available update/patch downloads, verifies, and goes straight
     // to the system installer with no in-app press — Android's own
     // install confirmation is the one prompt no sideloaded app can
-    // skip. No staged-rollout wait: the download/verify run as
-    // soon as a build is detected, even while editing, in
-    // fullscreen, or during work hours (Tue-Sat 12:30-21:00 ET) —
-    // silent, no focus steal. Only presenting the installer waits
-    // for a safe moment (and 24 h after an auto-presentation).
+    // skip. No staged-rollout wait and no schedule wait: the
+    // download/verify run as soon as a build is detected, even
+    // while editing or in fullscreen, at any hour — silent, no
+    // focus steal. Only presenting the installer waits out
+    // fullscreen (and 24 h after an auto-presentation).
     // Manual check (About) bypasses all deferrals.
     var changelog by remember {
         mutableStateOf(UpdateChecker.pendingChangelog(context, BuildConfig.VERSION_NAME))
@@ -198,10 +196,11 @@ private fun AppRoot() {
                 UpdateChecker.Decision.AVAILABLE,
                 UpdateChecker.Decision.PATCH_AVAILABLE -> {
                     val (lastFp, lastAt) = UpdateChecker.lastAutoPresented(context)
-                    // Presentation gate only: editing, fullscreen,
-                    // work hours, or the app not being in front
-                    // (e.g. a fullscreen game in another app) defer
-                    // the installer prompt — never the download.
+                    // Presentation gate only: fullscreen, or the
+                    // app not being in front (e.g. a fullscreen
+                    // game in another app) defer the installer
+                    // prompt — never the download, and no
+                    // schedule/editing wait.
                     fun presentationAction(): UpdateChecker.AutoAction {
                         val activity = context as? ComponentActivity
                         val fullscreen = Build.VERSION.SDK_INT >= 30 &&
@@ -212,7 +211,7 @@ private fun AppRoot() {
                         ) == true
                         return UpdateChecker.autoAction(
                             System.currentTimeMillis(),
-                            busy = busyEditing || fullscreen || !resumed,
+                            busy = fullscreen || !resumed,
                             fingerprint = latest.fingerprint,
                             lastPresentedFingerprint = lastFp,
                             lastPresentedAtMs = lastAt
@@ -227,8 +226,7 @@ private fun AppRoot() {
                         delay(UpdateChecker.periodicDelayMs(seed))
                     } else {
                         // Download and verify right away, even while
-                        // editing/fullscreen/during work hours:
-                        // silent, no focus steal.
+                        // editing/fullscreen: silent, no focus steal.
                         UpdateChecker.recordStatus(
                             context, "downloading ${latest.versionName} automatically"
                         )
@@ -259,13 +257,7 @@ private fun AppRoot() {
                                     lastWaitAction = waitAction
                                     UpdateChecker.recordStatus(
                                         context,
-                                        if (waitAction ==
-                                            UpdateChecker.AutoAction.DEFER_QUIET
-                                        ) {
-                                            "${latest.versionName} downloaded; installer deferred during work hours"
-                                        } else {
-                                            "${latest.versionName} downloaded; waiting for a safe moment to present the installer"
-                                        }
+                                        "${latest.versionName} downloaded; waiting for fullscreen to end to present the installer"
                                     )
                                 }
                                 delay(30_000L)
