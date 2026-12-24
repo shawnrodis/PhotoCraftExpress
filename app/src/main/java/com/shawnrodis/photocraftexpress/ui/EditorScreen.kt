@@ -159,7 +159,6 @@ fun EditorScreen(
     onBack: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
     onReinstall: () -> Unit = {},
-    onCaptureScreen: () -> Unit = {},
     onCaptureAll: () -> Unit = {},
     // Screenshot tour opens the editor straight on a given tool.
     initialTool: EditorTool = EditorTool.Looks
@@ -1137,10 +1136,6 @@ fun EditorScreen(
                         onClick = { menuOpen = false; onReinstall() }
                     )
                     DropdownMenuItem(
-                        text = { Text("Screenshot") },
-                        onClick = { menuOpen = false; onCaptureScreen() }
-                    )
-                    DropdownMenuItem(
                         text = { Text("Capture all sections") },
                         onClick = { menuOpen = false; onCaptureAll() }
                     )
@@ -1797,7 +1792,6 @@ fun EditorScreen(
             onDismiss = { showAbout = false },
             onCheckForUpdates = { showAbout = false; onCheckForUpdates() },
             onReinstall = { showAbout = false; onReinstall() },
-            onCaptureScreen = { showAbout = false; onCaptureScreen() },
             onCaptureAll = { showAbout = false; onCaptureAll() }
         )
     }
@@ -2193,7 +2187,6 @@ private fun AboutDialog(
     onDismiss: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onReinstall: () -> Unit = {},
-    onCaptureScreen: () -> Unit = {},
     onCaptureAll: () -> Unit = {}
 ) {
     AlertDialog(
@@ -2236,9 +2229,6 @@ private fun AboutDialog(
                 }
                 TextButton(onClick = onReinstall) {
                     Text("Reinstall / patch", maxLines = 1, softWrap = false)
-                }
-                TextButton(onClick = onCaptureScreen) {
-                    Text("Screenshot", maxLines = 1, softWrap = false)
                 }
                 TextButton(onClick = onCaptureAll) {
                     Text("Capture all sections", maxLines = 1, softWrap = false)

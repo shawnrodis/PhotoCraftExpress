@@ -53,7 +53,6 @@ import com.shawnrodis.photocraftexpress.ui.EditorScreen
 import com.shawnrodis.photocraftexpress.ui.HomeScreen
 import com.shawnrodis.photocraftexpress.ui.PhotoItem
 import com.shawnrodis.photocraftexpress.ui.PhotoCraftExpressTheme
-import com.shawnrodis.photocraftexpress.ui.EditorTool
 import com.shawnrodis.photocraftexpress.ui.PhotoRepository
 import com.shawnrodis.photocraftexpress.ui.SamplePhoto
 import com.shawnrodis.photocraftexpress.ui.Screenshots
@@ -432,22 +431,8 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
         }
     }
 
-    // Screenshot capture: current screen to Downloads, stable name.
-    fun captureScreen(name: String) {
-        val activity = context as? android.app.Activity ?: return
-        scope.launch {
-            val ok = com.shawnrodis.photocraftexpress.ui.Screenshots
-                .captureScreen(activity, name)
-            Toast.makeText(
-                context,
-                if (ok) "Saved $name to Downloads." else "Screenshot failed.",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-
-    // Capture all sections: walks Screenshots.TOUR (home, editor
-    // Looks, editor Adjustments, collage) showing the built-in
+    // Capture all sections: walks Screenshots.TOUR (home, the
+    // editor once per tool tab, collage) showing the built-in
     // sample photo instead of the real library, saving each stop
     // to Downloads under a stable name. The tour only overrides
     // what is on screen — the photo/collage underneath is left
@@ -641,7 +626,6 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
                 onBack = { editingUri = null },
                 onCheckForUpdates = { manualUpdateCheck() },
                 onReinstall = { reinstallPatch() },
-                onCaptureScreen = { captureScreen("photocraft-editor.png") },
                 onCaptureAll = { captureAllSections() }
             )
         }
@@ -673,7 +657,6 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
             onOpenPhoto = { openPhoto(it) },
             onCheckForUpdates = { manualUpdateCheck() },
             onReinstall = { reinstallPatch() },
-            onCaptureScreen = { captureScreen("photocraft-home.png") },
             onCaptureAll = { captureAllSections() }
         )
     }
@@ -687,8 +670,9 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
         Box(
             modifier = Modifier.fillMaxSize().background(AppBg)
         ) {
-            when (Screenshots.TOUR[tourStep!!].section) {
-                "home" -> HomeScreen(
+            val step = Screenshots.TOUR[tourStep!!]
+            when {
+                step.section == "home" -> HomeScreen(
                     photos = tourPhotos,
                     permissionGranted = true,
                     lastPhotoUri = tourPhotos.firstOrNull()?.uri,
@@ -698,20 +682,15 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
                     onOpenPhoto = {},
                     demoThumbnails = tourThumbs
                 )
-                "looks", "adjustments" -> {
-                    val section = Screenshots.TOUR[tourStep!!].section
+                step.tool != null -> {
                     // Fresh editor per stop so the tool really is
                     // the one the stop names.
-                    key(section) {
+                    key(step.section) {
                         EditorScreen(
                             prepared = tourPrepared!!,
                             sourceUri = Uri.parse("photocraft-sample://photo/0"),
                             onBack = {},
-                            initialTool = if (section == "adjustments") {
-                                EditorTool.Adjustments
-                            } else {
-                                EditorTool.Looks
-                            }
+                            initialTool = step.tool!!
                         )
                     }
                 }

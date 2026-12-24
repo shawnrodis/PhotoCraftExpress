@@ -78,7 +78,6 @@ fun HomeScreen(
     onOpenPhoto: (Uri) -> Unit,
     onCheckForUpdates: () -> Unit = {},
     onReinstall: () -> Unit = {},
-    onCaptureScreen: () -> Unit = {},
     onCaptureAll: () -> Unit = {},
     // Screenshot tour only: thumbnails supplied directly instead of
     // loaded from the library, keyed by the demo photos' URIs.
@@ -324,9 +323,6 @@ fun HomeScreen(
                     TextButton(
                         onClick = { showCredits = false; onReinstall() }
                     ) { Text("Reinstall / patch", maxLines = 1, softWrap = false) }
-                    TextButton(
-                        onClick = { showCredits = false; onCaptureScreen() }
-                    ) { Text("Screenshot", maxLines = 1, softWrap = false) }
                     TextButton(
                         onClick = { showCredits = false; onCaptureAll() }
                     ) { Text("Capture all sections", maxLines = 1, softWrap = false) }

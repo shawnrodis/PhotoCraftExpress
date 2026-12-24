@@ -28,11 +28,12 @@ time. There is no Play Store listing.
 | --- | --- | --- | --- |
 | <img src="assets/screenshots/photocraft-home.png" alt="Home screen with the sample photo grid" width="200"> | <img src="assets/screenshots/photocraft-editor.png" alt="Editor with the Looks strip open" width="200"> | <img src="assets/screenshots/photocraft-adjustments.png" alt="Editor with the Adjustments strip and slider" width="200"> | <img src="assets/screenshots/photocraft-collage.png" alt="Collage screen with a four-photo grid" width="200"> |
 
-I don't take these by hand. The app has a Capture all sections
-button (in the About dialog and the editor menu) that walks home,
-the editor on Looks, the editor on Adjustments, and Collage with a
-sample photo built into the app, and saves each screen to my
-Downloads folder — so the shots never show my real library. The
+The four above are from my phone. The app also has a Capture all
+sections button (in the About dialog and the editor menu) that
+walks home, the editor once per tool tab — Looks, Adjustments,
+Heal, Crop, Smooth, Face, and the rest — and Collage, all with a
+sample photo built into the app, saving each screen to my
+Downloads folder so the shots never show my real library. The
 same scenes render on my computer with `tools/screenshots.sh` when
 I want a fresh set for this page.
 
@@ -160,6 +161,15 @@ screen to Downloads under a stable name, then puts back whatever I
 was doing. That is how the screenshots above are made; the same
 scenes also render off-device with `tools/screenshots.sh`. No
 editing changes.
+
+Patch (2026-12-24): v0.2.11 re-uploaded again. Capture all
+sections now walks every editor tab (Looks, Adjustments, Heal,
+Crop, Smooth, Face, Reshape, Makeup, Draw, Background, Insert
+Objects, Overlays, Text, Stickers, Borders, Eyes) plus home and
+Collage — one screenshot per tab in Downloads, sample photo
+throughout. The old single-screen Screenshot button is gone from
+the About dialog, the editor menu, and home. The README shots
+above are now real captures from my phone. No editing changes.
 
 Patch (2026-12-21): v0.2.10 re-uploaded with a new app icon (same fox,
 dark charcoal background to match my other apps). No other changes.

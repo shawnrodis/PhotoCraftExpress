@@ -19,35 +19,64 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Screenshot capture, mirroring the owner's other apps: save a picture
- * of the current screen to the Downloads folder with a stable name
- * (photocraft-home.png / photocraft-editor.png), overwritten each run.
- *
  * "Capture all sections" (About dialog / editor menu) walks [TOUR]
- * on its own: home, the editor on Looks, the editor on Adjustments,
- * then Collage — all showing the built-in [SamplePhoto] instead of
- * the real library, so the captures carry no personal data and need
- * no manual setup. Each stop waits [TourStep.settleMs] for its
- * thumbnails/preview to render, captures to Downloads, and moves on;
- * the screen the user was on comes back at the end.
+ * on its own: home, the editor once per tool tab (Looks,
+ * Adjustments, Heal, Crop, Smooth, Face, and the rest), then
+ * Collage — all showing the built-in [SamplePhoto] instead of the
+ * real library, so the captures carry no personal data and need no
+ * manual setup. Each stop waits [TourStep.settleMs] for its
+ * thumbnails/preview to render, captures to Downloads under a
+ * stable name (overwritten each run), and moves on; the screen the
+ * user was on comes back at the end. There is no single-screen
+ * screenshot button — capture-all is the only capture path.
  */
 object Screenshots {
 
     /** One stop of the capture-all tour. [settleMs] covers the
-     *  async thumbnail/preview renders that surface does. */
-    data class TourStep(val section: String, val fileName: String, val settleMs: Long)
-
-    val TOUR: List<TourStep> = listOf(
-        TourStep("home", "photocraft-home.png", 900),
-        TourStep("looks", "photocraft-editor.png", 3500),
-        TourStep("adjustments", "photocraft-adjustments.png", 4000),
-        TourStep("collage", "photocraft-collage.png", 2500)
+     *  async thumbnail/preview renders that surface does. [tool]
+     *  is set for editor stops, null for home and collage. */
+    data class TourStep(
+        val section: String,
+        val fileName: String,
+        val settleMs: Long,
+        val tool: EditorTool? = null
     )
 
+    // Generated from EditorTool so a new tab joins the tour (and
+    // the tour test) automatically instead of being forgotten.
+    val TOUR: List<TourStep> =
+        listOf(TourStep("home", "photocraft-home.png", 900)) +
+            EditorTool.values().map { tool ->
+                val slug = tool.name.replace(
+                    Regex("(?<=[a-z])(?=[A-Z])"), "-"
+                ).lowercase()
+                TourStep(
+                    section = slug,
+                    // Looks keeps its long-standing README name.
+                    fileName = if (tool == EditorTool.Looks) {
+                        "photocraft-editor.png"
+                    } else {
+                        "photocraft-$slug.png"
+                    },
+                    settleMs = when (tool) {
+                        EditorTool.Looks -> 3500
+                        EditorTool.Adjustments -> 4000
+                        // On-device detection/segmentation panels.
+                        EditorTool.Smooth, EditorTool.Face,
+                        EditorTool.Reshape, EditorTool.Makeup,
+                        EditorTool.Background, EditorTool.Eyes -> 2500
+                        else -> 1800
+                    },
+                    tool = tool
+                )
+            } +
+            TourStep("collage", "photocraft-collage.png", 2500)
+
     /**
-     * Captures the activity window after a short settle delay (so any
-     * dialog/menu that triggered this has closed) and saves it as
-     * [name] in Downloads. Returns true on success.
+     * One tour stop: captures the activity window after [settleMs]
+     * (thumbnails/preview rendering, and any dialog/menu that
+     * triggered the tour closing) and saves it as [name] in
+     * Downloads. Returns true on success.
      */
     suspend fun captureScreen(
         activity: Activity,

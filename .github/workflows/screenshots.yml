@@ -1,5 +1,5 @@
 # Regenerate the README screenshots on demand: renders home, the
-# editor (Looks + Adjustments) and Collage on the JVM with the
+# editor once per tool tab, and Collage on the JVM with the
 # built-in sample photo and uploads the PNGs as a run artifact.
 # Commit the downloaded PNGs to assets/screenshots/ to publish.
 name: Screenshots

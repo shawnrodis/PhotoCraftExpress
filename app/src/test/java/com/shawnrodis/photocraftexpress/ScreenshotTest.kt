@@ -121,8 +121,7 @@ class ScreenshotTest {
         settleAndCapture("photocraft-home.png", 600)
     }
 
-    @Test
-    fun editorLooks() {
+    private fun editor(tool: EditorTool, fileName: String, settleMs: Long) {
         enabled()
         val prepared = BitmapBridge.prepareEditorOpen(SamplePhoto.paint())
         surface {
@@ -130,26 +129,28 @@ class ScreenshotTest {
                 prepared = prepared,
                 sourceUri = Uri.parse("photocraft-sample://photo/0"),
                 onBack = {},
-                initialTool = EditorTool.Looks
+                initialTool = tool
             )
         }
-        settleAndCapture("photocraft-editor.png", 4000)
+        settleAndCapture(fileName, settleMs)
     }
 
-    @Test
-    fun editorAdjustments() {
-        enabled()
-        val prepared = BitmapBridge.prepareEditorOpen(SamplePhoto.paint())
-        surface {
-            EditorScreen(
-                prepared = prepared,
-                sourceUri = Uri.parse("photocraft-sample://photo/0"),
-                onBack = {},
-                initialTool = EditorTool.Adjustments
-            )
-        }
-        settleAndCapture("photocraft-adjustments.png", 5000)
-    }
+    @Test fun editorLooks() = editor(EditorTool.Looks, "photocraft-editor.png", 4000)
+    @Test fun editorAdjustments() = editor(EditorTool.Adjustments, "photocraft-adjustments.png", 5000)
+    @Test fun editorHeal() = editor(EditorTool.Heal, "photocraft-heal.png", 2000)
+    @Test fun editorCrop() = editor(EditorTool.Crop, "photocraft-crop.png", 2000)
+    @Test fun editorSmooth() = editor(EditorTool.Smooth, "photocraft-smooth.png", 3000)
+    @Test fun editorFace() = editor(EditorTool.Face, "photocraft-face.png", 3000)
+    @Test fun editorReshape() = editor(EditorTool.Reshape, "photocraft-reshape.png", 3000)
+    @Test fun editorMakeup() = editor(EditorTool.Makeup, "photocraft-makeup.png", 3000)
+    @Test fun editorDraw() = editor(EditorTool.Draw, "photocraft-draw.png", 2000)
+    @Test fun editorBackground() = editor(EditorTool.Background, "photocraft-background.png", 3000)
+    @Test fun editorInsertObjects() = editor(EditorTool.InsertObjects, "photocraft-insert-objects.png", 2000)
+    @Test fun editorOverlays() = editor(EditorTool.Overlays, "photocraft-overlays.png", 2000)
+    @Test fun editorText() = editor(EditorTool.Text, "photocraft-text.png", 2000)
+    @Test fun editorStickers() = editor(EditorTool.Stickers, "photocraft-stickers.png", 2000)
+    @Test fun editorBorders() = editor(EditorTool.Borders, "photocraft-borders.png", 2000)
+    @Test fun editorEyes() = editor(EditorTool.Eyes, "photocraft-eyes.png", 3000)
 
     @Test
     fun collage() {
@@ -174,11 +175,19 @@ class ScreenshotTourTest {
     @Test
     fun tourCoversEverySectionOnceWithStableNames() {
         val tour = Screenshots.TOUR
-        assert(tour.map { it.section } ==
-            listOf("home", "looks", "adjustments", "collage"))
+        // Home, every editor tab exactly once, then collage.
+        assert(tour.first().section == "home" && tour.first().tool == null)
+        assert(tour.last().section == "collage" && tour.last().tool == null)
+        assert(tour.mapNotNull { it.tool } == EditorTool.values().toList())
+        assert(tour.map { it.section }.distinct().size == tour.size)
         assert(tour.map { it.fileName }.distinct().size == tour.size)
         assert(tour.all { it.fileName.startsWith("photocraft-") && it.fileName.endsWith(".png") })
         assert(tour.all { it.settleMs > 0 })
+        // Long-standing README names stay put.
+        assert(tour.single { it.tool == EditorTool.Looks }.fileName ==
+            "photocraft-editor.png")
+        assert(tour.single { it.tool == EditorTool.Adjustments }.fileName ==
+            "photocraft-adjustments.png")
     }
 
     @Test
