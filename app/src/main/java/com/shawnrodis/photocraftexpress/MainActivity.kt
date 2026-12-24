@@ -28,6 +28,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,7 +41,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.shawnrodis.photocraftexpress.engine.PixelImage
 import com.shawnrodis.photocraftexpress.ui.Accent
 import com.shawnrodis.photocraftexpress.ui.AppBg
 import com.shawnrodis.photocraftexpress.ui.BitmapBridge
@@ -51,11 +51,16 @@ import com.shawnrodis.photocraftexpress.ui.HomeScreen
 import com.shawnrodis.photocraftexpress.ui.PhotoItem
 import com.shawnrodis.photocraftexpress.ui.PhotoCraftExpressTheme
 import com.shawnrodis.photocraftexpress.ui.PhotoRepository
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import com.shawnrodis.photocraftexpress.ui.UpdateChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,6 +69,16 @@ class MainActivity : ComponentActivity() {
         // startup line (version, device, Android version) is written
         // before anything else can fail.
         Diagnostics.init(this, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        // Rollback-watch ordering (v0.2.11 patch, like Toolbox):
+        // promote a pending install and arm the first-launch crash
+        // watch, then settle the watch for this opening —
+        // synchronously, before the cold-start jitter and before
+        // any network fetch. Previously promotion only happened
+        // inside decide() after a successful fetch, so a build
+        // that crash-looped before its first check (or offline)
+        // was never watched. Both calls are prefs/package reads.
+        UpdateChecker.promotePending(this, BuildConfig.VERSION_NAME)
+        val firstLaunch = UpdateChecker.checkFirstLaunch(this)
         // The app chrome is dark at every API level, so keep the system-bar
         // icons light, and draw edge-to-edge: the root layout in AppRoot
         // applies the safe-drawing insets itself (see below).
@@ -89,7 +104,7 @@ class MainActivity : ComponentActivity() {
                         .background(AppBg)
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                 ) {
-                    AppRoot()
+                    AppRoot(firstLaunch)
                 }
             }
         }
@@ -115,7 +130,7 @@ private fun hasLocationPermission(context: Context): Boolean =
     } ?: true
 
 @Composable
-private fun AppRoot() {
+private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("photocraft_express", Context.MODE_PRIVATE) }
@@ -143,13 +158,36 @@ private fun AppRoot() {
     var changelog by remember {
         mutableStateOf(UpdateChecker.pendingChangelog(context, BuildConfig.VERSION_NAME))
     }
-    LaunchedEffect(Unit) {
-        // First-launch crash watch: a new build that crash-loops
-        // rolls back automatically (same-version patch only —
-        // Android refuses downgrades); a healthy launch clears it.
-        val firstLaunch = withContext(Dispatchers.IO) {
-            UpdateChecker.checkFirstLaunch(context)
+    // Warm-resume recheck signal: ON_RESUME more than ~1 h after
+    // the last check attempt wakes the periodic/backoff wait
+    // below. Only once a check has been attempted this process —
+    // the cold-start check is already coming, and a stale signal
+    // buffered from the first resume must not double it.
+    val resumeRecheck = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+    var checkAttempted by remember { mutableStateOf(false) }
+    DisposableEffect(context) {
+        val activity = context as? ComponentActivity
+        val observer = object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) {
+                if (checkAttempted && UpdateChecker.shouldRecheckOnResume(
+                        System.currentTimeMillis(),
+                        UpdateChecker.lastCheckAt(context)
+                    )
+                ) {
+                    resumeRecheck.tryEmit(Unit)
+                }
+            }
         }
+        activity?.lifecycle?.addObserver(observer)
+        onDispose { activity?.lifecycle?.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        // First-launch crash watch, armed and settled in onCreate
+        // before jitter/network: a new build that crash-loops
+        // rolls back automatically (same-version patch only —
+        // Android refuses downgrades); a healthy launch clears it
+        // and the retained update APKs with it.
         when (firstLaunch) {
             UpdateChecker.FirstLaunchAction.ROLLBACK -> {
                 if (UpdateChecker.canRollback(context) &&
@@ -173,22 +211,47 @@ private fun AppRoot() {
                     delay(15_000L)
                     if (UpdateChecker.firstLaunchWatchFingerprint(context) == watchFp) {
                         UpdateChecker.clearFirstLaunch(context)
+                        // Healthy install: the verified download
+                        // and the rollback stash have no job left.
+                        withContext(Dispatchers.IO) {
+                            UpdateChecker.cleanupRetainedApks(
+                                context, BuildConfig.VERSION_NAME,
+                                healthyConfirmed = true
+                            )
+                        }
                     }
                 }
             }
-            UpdateChecker.FirstLaunchAction.NONE -> {}
+            UpdateChecker.FirstLaunchAction.NONE -> {
+                // No watch: still sweep provably-useless retained
+                // APKs (older downloads, a stash Android could
+                // never install). A usable stash stays for the
+                // manual rollback in About.
+                launch(Dispatchers.IO) {
+                    UpdateChecker.cleanupRetainedApks(
+                        context, BuildConfig.VERSION_NAME,
+                        healthyConfirmed = false
+                    )
+                }
+            }
         }
         val seed = UpdateChecker.deviceSeed(context)
         delay(UpdateChecker.initialDelayMs(seed))
+        // Periodic/backoff waits end early on a warm-resume
+        // recheck signal (see above).
+        suspend fun waitForNextCheck(ms: Long) {
+            withTimeoutOrNull(ms) { resumeRecheck.first() }
+        }
         var failures = 0
         while (true) {
-            val latest = UpdateChecker.fetchLatest()
+            checkAttempted = true
+            val latest = UpdateChecker.fetchLatest(context)
             if (latest == null) {
                 failures++
                 UpdateChecker.recordStatus(
                     context, "check failed; retrying with backoff (attempt $failures)"
                 )
-                delay(UpdateChecker.backoffDelayMs(failures, seed))
+                waitForNextCheck(UpdateChecker.backoffDelayMs(failures, seed))
                 continue
             }
             failures = 0
@@ -223,7 +286,7 @@ private fun AppRoot() {
                         UpdateChecker.recordStatus(
                             context, "${latest.versionName} was already presented; will offer again tomorrow (manual check bypasses)"
                         )
-                        delay(UpdateChecker.periodicDelayMs(seed))
+                        waitForNextCheck(UpdateChecker.periodicDelayMs(seed))
                     } else {
                         // Download and verify right away, even while
                         // editing/fullscreen: silent, no focus steal.
@@ -240,7 +303,7 @@ private fun AppRoot() {
                                 context,
                                 "download failed (${downloadError ?: "unknown"}); will retry"
                             )
-                            delay(UpdateChecker.backoffDelayMs(failures, seed))
+                            waitForNextCheck(UpdateChecker.backoffDelayMs(failures, seed))
                         } else {
                             withContext(Dispatchers.IO) {
                                 UpdateChecker.stashCurrentApk(
@@ -286,23 +349,34 @@ private fun AppRoot() {
                                     !UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)
                                 updateInfo = latest
                             }
-                            delay(UpdateChecker.periodicDelayMs(seed))
+                            waitForNextCheck(UpdateChecker.periodicDelayMs(seed))
                         }
                     }
                 }
                 UpdateChecker.Decision.DISMISSED -> {
                     UpdateChecker.recordStatus(context, "up to date (${latest.versionName} dismissed)")
-                    delay(UpdateChecker.periodicDelayMs(seed))
+                    waitForNextCheck(UpdateChecker.periodicDelayMs(seed))
                 }
                 UpdateChecker.Decision.OLDER -> {
                     UpdateChecker.recordStatus(
                         context, "latest release ${latest.versionName} is older; not downgrading"
                     )
-                    delay(UpdateChecker.periodicDelayMs(seed))
+                    waitForNextCheck(UpdateChecker.periodicDelayMs(seed))
+                }
+                UpdateChecker.Decision.BLOCKED_DOWNGRADE -> {
+                    // Universal asset over this arm64 split install:
+                    // Android would refuse it as a downgrade, so it
+                    // is never downloaded or presented — no loop.
+                    // The next release (or the split asset
+                    // reappearing) is offered normally.
+                    UpdateChecker.recordStatus(
+                        context, "latest release ${latest.versionName} has no arm64 build; the universal build cannot install over this one, waiting for the next release"
+                    )
+                    waitForNextCheck(UpdateChecker.periodicDelayMs(seed))
                 }
                 UpdateChecker.Decision.UP_TO_DATE -> {
                     UpdateChecker.recordStatus(context, "up to date (${BuildConfig.VERSION_NAME})")
-                    delay(UpdateChecker.periodicDelayMs(seed))
+                    waitForNextCheck(UpdateChecker.periodicDelayMs(seed))
                 }
             }
         }
@@ -312,10 +386,19 @@ private fun AppRoot() {
     // even when it is the same version. Refuses an older release.
     fun reinstallPatch() {
         scope.launch {
-            val latest = UpdateChecker.fetchLatest()
+            val latest = UpdateChecker.fetchLatest(context)
             when {
                 latest == null -> Toast.makeText(
                     context, "Couldn't check for the latest release.", Toast.LENGTH_SHORT
+                ).show()
+                UpdateChecker.isDowngradeAsset(
+                    BuildConfig.VERSION_NAME,
+                    UpdateChecker.currentVersionCode(context),
+                    latest.versionName, latest.assetName
+                ) -> Toast.makeText(
+                    context,
+                    "The latest release has no arm64 build, and the universal build can't install over this one.",
+                    Toast.LENGTH_LONG
                 ).show()
                 UpdateChecker.isNewer(BuildConfig.VERSION_NAME, latest.tag) ->
                     Toast.makeText(
@@ -344,7 +427,7 @@ private fun AppRoot() {
 
     fun manualUpdateCheck() {
         scope.launch {
-            val latest = UpdateChecker.fetchLatest()
+            val latest = UpdateChecker.fetchLatest(context)
             when {
                 latest == null -> Toast.makeText(
                     context, "Couldn't check for updates.", Toast.LENGTH_SHORT
@@ -355,6 +438,11 @@ private fun AppRoot() {
                     UpdateChecker.Decision.OLDER -> Toast.makeText(
                         context,
                         "Latest release ${latest.versionName} is older than this copy — not downgrading.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    UpdateChecker.Decision.BLOCKED_DOWNGRADE -> Toast.makeText(
+                        context,
+                        "The latest release has no arm64 build, and the universal build can't install over this one.",
                         Toast.LENGTH_LONG
                     ).show()
                     else -> Toast.makeText(
@@ -398,7 +486,7 @@ private fun AppRoot() {
         mutableStateOf(prefs.getString("last_photo_uri", null)?.let { Uri.parse(it) })
     }
 
-    var editorSource by remember { mutableStateOf<PixelImage?>(null) }
+    var editorSource by remember { mutableStateOf<BitmapBridge.PreparedEditor?>(null) }
 
     fun openPhoto(uri: Uri) {
         Diagnostics.log("image", "open ${Diagnostics.displayName(context, uri)}")
@@ -424,8 +512,15 @@ private fun AppRoot() {
 
     LaunchedEffect(editingUri) {
         val uri = editingUri ?: return@LaunchedEffect
-        editorSource = withContext(Dispatchers.IO) {
+        // Load and prepare (source bitmap + preview/thumbnail
+        // downscales) off the main thread; the loading screen
+        // covers this, and first editor composition does no
+        // full-size bitmap work.
+        val loaded = withContext(Dispatchers.IO) {
             BitmapBridge.loadImage(context, uri, maxLongEdge = 1600, logLabel = "open")
+        }
+        editorSource = loaded?.let {
+            withContext(Dispatchers.Default) { BitmapBridge.prepareEditorOpen(it) }
         }
     }
 
@@ -440,7 +535,7 @@ private fun AppRoot() {
         editingUri != null && editorSource != null -> {
             val uri = editingUri!!
             EditorScreen(
-                source = editorSource!!,
+                prepared = editorSource!!,
                 sourceUri = uri,
                 onBack = { editingUri = null },
                 onCheckForUpdates = { manualUpdateCheck() },

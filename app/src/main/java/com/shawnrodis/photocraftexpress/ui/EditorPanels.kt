@@ -1036,6 +1036,7 @@ fun AdjustmentsPanel(
     mask: AdjustMask,
     onMask: (AdjustMask) -> Unit,
     personFound: Boolean,
+    personAnalyzing: Boolean = false,
     adjustThumbs: Map<String, Bitmap>,
     maskThumbs: Map<AdjustMask, Bitmap>,
     modifier: Modifier = Modifier,
@@ -1157,7 +1158,7 @@ fun AdjustmentsPanel(
         }
         if (mask != AdjustMask.FULL && !personFound) {
             Text(
-                "No person found",
+                if (personAnalyzing) "Detecting person…" else "No person found",
                 fontSize = 12.sp, color = Color(0xFF9E9E9E),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
             )

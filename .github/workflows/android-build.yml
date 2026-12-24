@@ -44,8 +44,19 @@ jobs:
           chmod +x gradlew
           # Updater + diagnostics tests only: the EXIF unit tests need a real Android
           # runtime (ExifInterface/Log stubs) and fail on the JVM.
-          ./gradlew testReleaseUnitTest --tests "*UpdateCheckerTest" --tests "*DiagnosticsTest" --tests "*CollageCustomLookTest" --tests "*HealDrawUpgradeTest" --tests "*V0211LazyAdjustThumbsTest" assembleRelease --stacktrace
+          ./gradlew testReleaseUnitTest --tests "*UpdateCheckerTest" --tests "*DiagnosticsTest" --tests "*CollageCustomLookTest" --tests "*HealDrawUpgradeTest" --tests "*V0211LazyAdjustThumbsTest" --tests "*V0211PatchBatchTest" assembleRelease --stacktrace
           ls -lh app/build/outputs/apk/release/
+      - name: Verify APK signatures
+        run: |
+          # Signer continuity audit: print each APK's signing
+          # certificate digest so a release swap can be checked
+          # against the previous release's signer.
+          APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          for apk in app/build/outputs/apk/release/app-universal-release.apk app/build/outputs/apk/release/app-arm64-v8a-release.apk; do
+            echo "== $apk"
+            "$APKSIGNER" verify --print-certs "$apk" | grep -i "certificate SHA-256" || true
+            sha256sum "$apk"
+          done
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

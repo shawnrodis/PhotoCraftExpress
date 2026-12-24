@@ -100,6 +100,18 @@ fun HintText(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** Shown while deferred ML runs for the first dependent tool, so
+ *  the panel never flashes a false "no face/person". */
+@Composable
+fun DetectingText(text: String) {
+    Text(
+        text,
+        fontSize = 13.sp,
+        color = Color(0xFFBDBDBD),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+    )
+}
+
 @Composable
 fun NoFaceText() {
     Text(
@@ -175,6 +187,7 @@ fun SmoothPanel(
 @Composable
 fun FacePanel(
     hasFace: Boolean,
+    analyzing: Boolean = false,
     face: FaceAdjust,
     onDraft: (FaceAdjust) -> Unit,
     onCommit: () -> Unit,
@@ -183,7 +196,7 @@ fun FacePanel(
     var tab by remember { mutableStateOf("Face") }
     PanelColumn(modifier) {
         if (!hasFace) {
-            NoFaceText()
+            if (analyzing) DetectingText("Detecting face…") else NoFaceText()
             return@PanelColumn
         }
         ModeChips(
@@ -262,6 +275,7 @@ fun ReshapePanel(
 @Composable
 fun MakeupPanel(
     hasFace: Boolean,
+    analyzing: Boolean = false,
     lipColor: Int,
     lip: Float,
     blush: Float,
@@ -274,7 +288,7 @@ fun MakeupPanel(
 ) {
     PanelColumn(modifier) {
         if (!hasFace) {
-            NoFaceText()
+            if (analyzing) DetectingText("Detecting face…") else NoFaceText()
             return@PanelColumn
         }
         Text("Lip colour", fontSize = 13.sp, color = Color(0xFFE0E0E0), modifier = Modifier.padding(horizontal = 16.dp))
@@ -361,6 +375,7 @@ fun DrawPanel(
 @Composable
 fun BackgroundPanel(
     personFound: Boolean,
+    analyzing: Boolean = false,
     fx: BackgroundFx,
     onDraft: (BackgroundFx) -> Unit,
     onCommit: () -> Unit,
@@ -368,6 +383,10 @@ fun BackgroundPanel(
 ) {
     PanelColumn(modifier) {
         if (!personFound) {
+            if (analyzing) {
+                DetectingText("Detecting person…")
+                return@PanelColumn
+            }
             Text(
                 "No person found in this photo. Background works on photos with people in this version.",
                 fontSize = 13.sp,
@@ -865,6 +884,7 @@ enum class EyesMode { ENHANCE, RED_EYE, PET_EYE }
 fun EyesPanel(
     mode: EyesMode,
     hasFace: Boolean,
+    analyzing: Boolean = false,
     enhance: Float,
     brushSize: Float,
     onMode: (EyesMode) -> Unit,
@@ -894,7 +914,7 @@ fun EyesPanel(
         when (mode) {
             EyesMode.ENHANCE -> {
                 if (!hasFace) {
-                    NoFaceText()
+                    if (analyzing) DetectingText("Detecting face…") else NoFaceText()
                 } else {
                     Column(Modifier.padding(horizontal = 16.dp)) {
                         ToolSlider("Eye Brightness", enhance, 0f..100f, onEnhance, onCommit)

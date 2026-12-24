@@ -120,6 +120,21 @@ Adjustments strip (plus immediate neighbours) render, on demand and
 cached, so opening the editor — or never opening Adjustments — does
 none of that work.
 
+Patch (2026-12-24): v0.2.11 re-uploaded again. The rollback crash
+watch now arms the moment the app opens, before the update check
+or any network use, so a build that crash-loops on its first
+launches is counted even offline. After a healthy install the
+downloaded update APK and the saved rollback copy are deleted
+instead of staying on disk (about 74 MB on arm64 phones).
+Opening a photo no longer does its bitmap downscales on the main
+thread, and face detection / person segmentation wait until the
+first tool that needs them instead of running on every photo.
+Returning to the app after more than an hour re-checks for
+updates right away. The universal build is also never offered
+over an arm64 install anymore — Android would refuse it as a
+downgrade, so the app now waits for the next release instead of
+looping on a doomed installer.
+
 Patch (2026-12-21): v0.2.10 re-uploaded with a new app icon (same fox,
 dark charcoal background to match my other apps). No other changes.
 

@@ -26,19 +26,74 @@ object BitmapBridge {
         return bmp
     }
 
+    /** Target size for a downscale to at most [maxLongEdge] on the
+     *  long edge (unchanged when already smaller). Pure. */
+    fun downscaleDims(width: Int, height: Int, maxLongEdge: Int): Pair<Int, Int> {
+        val longEdge = max(width, height)
+        if (longEdge <= maxLongEdge) return width to height
+        val scale = maxLongEdge.toFloat() / longEdge
+        return max(1, (width * scale).toInt()) to max(1, (height * scale).toInt())
+    }
+
     /** Downscales so the long edge is at most [maxLongEdge] (no-op if smaller). */
     fun downscale(img: PixelImage, maxLongEdge: Int): PixelImage {
-        val longEdge = max(img.width, img.height)
-        if (longEdge <= maxLongEdge) return img
-        val scale = maxLongEdge.toFloat() / longEdge
-        val nw = max(1, (img.width * scale).toInt())
-        val nh = max(1, (img.height * scale).toInt())
+        val (nw, nh) = downscaleDims(img.width, img.height, maxLongEdge)
+        if (nw == img.width && nh == img.height) return img
         val full = toBitmap(img)
         val scaled = Bitmap.createScaledBitmap(full, nw, nh, true)
         if (scaled !== full) full.recycle()
         val out = toPixelImage(scaled)
         scaled.recycle()
         return out
+    }
+
+    /** Downscales an existing bitmap to a [PixelImage] without
+     *  re-materializing the source — the caller keeps ownership of
+     *  [bitmap] (it is not recycled). */
+    fun downscaleBitmap(bitmap: Bitmap, maxLongEdge: Int): PixelImage {
+        val (nw, nh) = downscaleDims(bitmap.width, bitmap.height, maxLongEdge)
+        if (nw == bitmap.width && nh == bitmap.height) return toPixelImage(bitmap)
+        val scaled = Bitmap.createScaledBitmap(bitmap, nw, nh, true)
+        val out = toPixelImage(scaled)
+        if (scaled !== bitmap) scaled.recycle()
+        return out
+    }
+
+    /**
+     * Everything the editor needs at open, prepared in one pass:
+     * the source bitmap plus the 1024px preview base, its 512px
+     * drag-time base, and the 240px Looks-thumbnail base. All
+     * three downscales derive from the one source bitmap instead
+     * of each re-materializing the full-size photo (the old
+     * remember{} blocks did three full-size bitmap conversions on
+     * the main thread during first composition). Call off the
+     * main thread.
+     */
+    class PreparedEditor(
+        val source: PixelImage,
+        val sourceBitmap: Bitmap,
+        val previewBase: PixelImage,
+        val previewBaseDrag: PixelImage,
+        val lookThumbBase: PixelImage
+    )
+
+    fun prepareEditorOpen(source: PixelImage): PreparedEditor {
+        val sourceBitmap = toBitmap(source)
+        // 1024px preview base, kept as a bitmap long enough to
+        // derive the 512px drag base from it (not from the source).
+        val (pw, ph) = downscaleDims(source.width, source.height, 1024)
+        val previewBitmap = if (pw == source.width && ph == source.height) {
+            sourceBitmap
+        } else {
+            Bitmap.createScaledBitmap(sourceBitmap, pw, ph, true)
+        }
+        val previewBase = toPixelImage(previewBitmap)
+        val previewBaseDrag = downscaleBitmap(previewBitmap, 512)
+        if (previewBitmap !== sourceBitmap) previewBitmap.recycle()
+        val lookThumbBase = downscaleBitmap(sourceBitmap, 240)
+        return PreparedEditor(
+            source, sourceBitmap, previewBase, previewBaseDrag, lookThumbBase
+        )
     }
 
     /**

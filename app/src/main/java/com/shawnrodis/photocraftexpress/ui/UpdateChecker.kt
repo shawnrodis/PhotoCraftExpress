@@ -68,6 +68,20 @@ import kotlin.random.Random
  * and the downloaded archive must really be this app at the
  * promised version. A dismissible changelog note is shown once
  * after the new build is actually installed.
+ *
+ * Patch (2026-12-24): the pending-install promotion that arms the
+ * first-launch crash watch runs synchronously in onCreate, before
+ * the cold-start jitter and before any network fetch (like
+ * Toolbox), so a build that crash-loops before its first check —
+ * or with no network at all — is still watched and counted. Once
+ * a launch stays healthy, the retained update APKs (the verified
+ * download in cache and the rollback stash) are deleted instead
+ * of sitting on disk forever. Returning to the app after more
+ * than an hour re-checks promptly instead of waiting out the
+ * periodic timer. And a same-version universal asset is never
+ * offered over an arm64 split install: its versionCode is one
+ * lower, Android would refuse it as a downgrade, and offering it
+ * would loop download → refused install → offer again.
  */
 object UpdateChecker {
 
@@ -91,6 +105,7 @@ object UpdateChecker {
     private const val KEY_ROLLBACK_WITNESS = "update_rollback_witness"
     private const val KEY_FIRST_LAUNCH_FP = "update_first_launch_fingerprint"
     private const val KEY_FIRST_LAUNCH_ATTEMPTS = "update_first_launch_attempts"
+    private const val KEY_LAST_CHECK_AT = "update_last_check_at"
 
     data class ReleaseInfo(
         val tag: String,
@@ -107,7 +122,13 @@ object UpdateChecker {
             get() = assetFingerprint(assetName, assetSize, assetUpdatedAt, assetDigest)
     }
 
-    enum class Decision { AVAILABLE, PATCH_AVAILABLE, DISMISSED, UP_TO_DATE, OLDER }
+    enum class Decision {
+        AVAILABLE, PATCH_AVAILABLE, DISMISSED, UP_TO_DATE, OLDER,
+        /** Same version, but the asset's versionCode is lower than
+         *  the running build's (universal over arm64 split): Android
+         *  would refuse it, so it is never offered. */
+        BLOCKED_DOWNGRADE
+    }
 
     fun assetFingerprint(name: String, size: Long, updatedAt: String, digest: String): String =
         "$name|$size|$updatedAt|$digest"
@@ -151,6 +172,41 @@ object UpdateChecker {
     fun isNewer(latest: String, current: String): Boolean =
         compareVersions(latest, current) > 0
 
+    /** ABI offset in the versionCode scheme (base*10 + offset,
+     *  from v0.2.11): universal +0, arm64 split +1. Null when the
+     *  asset name is not one of ours. */
+    fun assetAbiOffset(assetName: String): Int? = when {
+        assetName.endsWith("_arm64-v8a.apk") &&
+            fingerprintVersion(assetName) != null -> 1
+        assetName.endsWith(".apk") && !assetName.contains("_") &&
+            fingerprintVersion(assetName) != null -> 0
+        else -> null
+    }
+
+    /**
+     * True when installing [assetName] of [latestVersion] over the
+     * running [currentVersion] (versionCode [currentCode]) would be
+     * a versionCode downgrade Android refuses: the same version
+     * under the base*10+offset scheme, where the asset's offset is
+     * lower than the running build's — in practice the universal
+     * asset (…0) over an arm64 split install (…1), which happens
+     * if a release is missing its split asset. A newer version
+     * always carries a higher base, so it is never blocked; builds
+     * before the scheme (v0.2.10 and earlier) are not judged by it.
+     */
+    fun isDowngradeAsset(
+        currentVersion: String,
+        currentCode: Long,
+        latestVersion: String,
+        assetName: String
+    ): Boolean {
+        if (currentCode <= 0) return false
+        if (compareVersions(latestVersion, currentVersion) != 0) return false
+        if (compareVersions(currentVersion, "0.2.11") < 0) return false
+        val offset = assetAbiOffset(assetName) ?: return false
+        return offset < (currentCode % 10).toInt()
+    }
+
     /**
      * True when the recorded installed fingerprint cannot describe the
      * running build (never recorded, or recorded for another version —
@@ -173,8 +229,17 @@ object UpdateChecker {
         fingerprint: String,
         installedFingerprint: String,
         dismissedFingerprint: String,
-        manual: Boolean
+        manual: Boolean,
+        currentCode: Long = 0,
+        assetName: String = ""
     ): Decision {
+        // Split→universal guard first, manual checks included: a
+        // same-version asset Android would refuse as a downgrade
+        // must never be offered, or every check re-downloads it and
+        // re-presents a doomed installer.
+        if (isDowngradeAsset(current, currentCode, latest, assetName)) {
+            return Decision.BLOCKED_DOWNGRADE
+        }
         val dismissed = !manual && fingerprint.isNotEmpty() &&
             dismissedFingerprint == fingerprint
         val cmp = compareVersions(latest, current)
@@ -223,6 +288,24 @@ object UpdateChecker {
 
     /** Cold-start jitter so the first check never competes with launch. */
     fun initialDelayMs(seed: Long): Long = 3_000L + Math.floorMod(seed, 7_000L)
+
+    /** Warm-resume recheck: returning to the app more than ~1 h
+     *  after the last check attempt checks promptly instead of
+     *  waiting out the ~6 h periodic timer (or a failure backoff).
+     *  No recorded check yet means the cold-start check is still
+     *  coming, so resume does not double it. */
+    fun shouldRecheckOnResume(nowMs: Long, lastCheckAtMs: Long): Boolean =
+        lastCheckAtMs > 0 && nowMs - lastCheckAtMs >= 60L * 60 * 1000
+
+    /** Records a check attempt (any fetch of the latest release). */
+    fun recordCheckAttempt(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_LAST_CHECK_AT, System.currentTimeMillis()).apply()
+    }
+
+    fun lastCheckAt(context: Context): Long =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_CHECK_AT, 0L)
 
     // --- Persisted update state (installed / dismissed fingerprint) ---
 
@@ -386,6 +469,122 @@ object UpdateChecker {
         return installApk(context, file)
     }
 
+    // --- Retained-APK cleanup ---
+    // A verified download (37 MB arm64 / 59 MB universal) and the
+    // rollback stash (a copy of the previous installed APK) used to
+    // sit on disk forever after an update landed. They are deleted
+    // once they provably have no job left — never while the
+    // first-launch crash watch could still need the stash, and
+    // never a download that is still waiting to install.
+
+    /**
+     * Pure rule for one file in cache/updates. Delete when it is
+     * an older version than the running build (useless), or when
+     * it is exactly the asset this install came from (same name
+     * and size as the installed fingerprint) and no crash watch is
+     * active — that build is installed and healthy. A same-version
+     * file that is not the installed asset is a patch download
+     * still waiting to install, and a newer-version file is a
+     * pending update; both stay, as do their .part resumes.
+     */
+    fun shouldDeleteDownloadedApk(
+        fileName: String,
+        fileSize: Long,
+        currentVersion: String,
+        installedFingerprint: String,
+        watchActive: Boolean
+    ): Boolean {
+        val baseName = fileName.removeSuffix(".part")
+        val version = fingerprintVersion(baseName) ?: return false
+        val cmp = compareVersions(version, currentVersion)
+        if (cmp < 0) return true
+        if (cmp > 0 || watchActive || fileName.endsWith(".part")) return false
+        val installedName = installedFingerprint.substringBefore("|")
+        val installedSize = installedFingerprint.split("|")
+            .getOrNull(1)?.toLongOrNull() ?: -1L
+        return baseName == installedName && fileSize == installedSize
+    }
+
+    /**
+     * Pure rule for the rollback stash. Delete when Android could
+     * never install it (lower versionCode than the running build)
+     * or it is a copy of the running build itself (witness
+     * unchanged), and — the healthy-install case — once a launch
+     * has stayed healthy with no crash watch active. While the
+     * watch is active the stash stays: it is the rollback.
+     */
+    fun shouldDeleteRollbackStash(
+        watchActive: Boolean,
+        healthyConfirmed: Boolean,
+        stashCode: Long,
+        currentCode: Long,
+        stashWitness: Long,
+        currentLastUpdateTime: Long
+    ): Boolean {
+        if (stashCode > 0 && currentCode > 0 && stashCode < currentCode) return true
+        if (stashWitness != 0L && stashWitness == currentLastUpdateTime) return true
+        return healthyConfirmed && !watchActive
+    }
+
+    /**
+     * Deletes retained update APKs that [shouldDeleteDownloadedApk]
+     * and [shouldDeleteRollbackStash] clear, returning bytes freed.
+     * Call off the main thread; safe to call on every launch (it is
+     * a no-op when nothing is retained). [healthyConfirmed] is true
+     * only after this launch stayed healthy ~15 seconds.
+     */
+    fun cleanupRetainedApks(
+        context: Context,
+        currentVersion: String,
+        healthyConfirmed: Boolean
+    ): Long {
+        var freed = 0L
+        try {
+            val watchActive = firstLaunchWatchFingerprint(context).isNotEmpty()
+            val installed = installedFingerprint(context)
+            val cacheDir = File(context.cacheDir, "updates")
+            cacheDir.listFiles()?.forEach { file ->
+                if (file.isFile && shouldDeleteDownloadedApk(
+                        file.name, file.length(), currentVersion,
+                        installed, watchActive
+                    )
+                ) {
+                    val size = file.length()
+                    if (file.delete()) freed += size
+                }
+            }
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val stash = rollbackFile(context)
+            if (stash.isFile && shouldDeleteRollbackStash(
+                    watchActive = watchActive,
+                    healthyConfirmed = healthyConfirmed,
+                    stashCode = prefs.getLong(KEY_ROLLBACK_CODE, 0L),
+                    currentCode = currentVersionCode(context),
+                    stashWitness = prefs.getLong(KEY_ROLLBACK_WITNESS, 0L),
+                    currentLastUpdateTime = packageLastUpdateTime(context)
+                )
+            ) {
+                val size = stash.length()
+                if (stash.delete()) {
+                    freed += size
+                    prefs.edit()
+                        .remove(KEY_ROLLBACK_VERSION)
+                        .remove(KEY_ROLLBACK_CODE)
+                        .remove(KEY_ROLLBACK_WITNESS)
+                        .apply()
+                }
+            }
+            if (freed > 0) {
+                Diagnostics.log(
+                    "update", "retained update APKs cleaned up: $freed bytes freed"
+                )
+            }
+        } catch (e: Exception) {
+            Diagnostics.error("update", "retained APK cleanup failed", e)
+        }
+        return freed
+    }
+
     /**
      * Pure promotion rule: a pending fingerprint becomes the installed
      * baseline only when the package actually changed since it was
@@ -406,7 +605,7 @@ object UpdateChecker {
         return compareVersions(v, currentVersion) == 0
     }
 
-    private fun currentVersionCode(context: Context): Long = try {
+    fun currentVersionCode(context: Context): Long = try {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         // longVersionCode is API 28+; minSdk is 26.
         if (Build.VERSION.SDK_INT >= 28) info.longVersionCode
@@ -448,7 +647,17 @@ object UpdateChecker {
      * Resolves a pending fingerprint against the package witness:
      * promoted to the installed baseline if the package changed since
      * the installer was launched, dropped if it did not (cancelled
-     * prompt), so the patch is offered again.
+     * prompt), so the patch is offered again. Promotion also arms
+     * the first-launch crash watch for the new build.
+     *
+     * This must run synchronously at startup (onCreate, before the
+     * cold-start jitter and before any network fetch — the Toolbox
+     * ordering): previously it only ran inside decide(), after a
+     * successful fetch, so a new build that crash-looped before its
+     * first check completed (or with no network) was never watched
+     * and its crashes were never counted. Writes commit
+     * synchronously: an apply() could still be in flight when the
+     * crash this watch exists to count kills the process.
      */
     fun promotePending(context: Context, currentVersion: String) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -459,17 +668,18 @@ object UpdateChecker {
                 pending, witness, packageLastUpdateTime(context), currentVersion
             )
         ) {
-            Diagnostics.log("update", "install confirmed for ${fingerprintVersion(pending)}; baselined")
-            recordInstalled(context, pending)
-            // Arm the first-launch crash watch for this build.
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            Diagnostics.log("update", "install confirmed for ${fingerprintVersion(pending)}; baselined, crash watch armed")
+            prefs.edit()
+                .putString(KEY_INSTALLED_FINGERPRINT, pending)
                 .putString(KEY_FIRST_LAUNCH_FP, pending)
                 .putInt(KEY_FIRST_LAUNCH_ATTEMPTS, 0)
-                .apply()
+                .remove(KEY_PENDING_FINGERPRINT)
+                .remove(KEY_PENDING_LAST_UPDATE_TIME)
+                .commit()
         } else {
             Diagnostics.log("update", "pending install not confirmed (installer cancelled?); dropped")
+            clearPendingInstall(context)
         }
-        clearPendingInstall(context)
     }
 
     enum class FirstLaunchAction { NONE, WATCHING, ROLLBACK }
@@ -495,7 +705,7 @@ object UpdateChecker {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .remove(KEY_FIRST_LAUNCH_FP)
             .remove(KEY_FIRST_LAUNCH_ATTEMPTS)
-            .apply()
+            .commit()
     }
 
     /**
@@ -520,12 +730,14 @@ object UpdateChecker {
                 clearFirstLaunch(context)
             }
             FirstLaunchAction.WATCHING -> {
+                // Commit, not apply: the count must survive the
+                // crash it is counting.
                 prefs.edit()
                     .putInt(
                         KEY_FIRST_LAUNCH_ATTEMPTS,
                         attempts + if (crashed) 1 else 0
                     )
-                    .apply()
+                    .commit()
             }
             FirstLaunchAction.NONE -> {}
         }
@@ -533,16 +745,22 @@ object UpdateChecker {
     }
 
     /** True when a downloaded archive really is this app at the
-     *  version the release promised — never a swapped asset. */
+     *  version the release promised — never a swapped asset — and
+     *  not a versionCode downgrade Android would refuse (the
+     *  universal-over-split case, checked again on the real
+     *  archive in case the asset name ever surprises us). */
     fun archiveMatches(
         archivePackage: String?,
         archiveVersion: String?,
         expectedPackage: String,
-        expectedVersion: String
+        expectedVersion: String,
+        archiveCode: Long = 0,
+        currentCode: Long = 0
     ): Boolean =
         archivePackage == expectedPackage &&
             archiveVersion != null &&
-            compareVersions(archiveVersion, expectedVersion) == 0
+            compareVersions(archiveVersion, expectedVersion) == 0 &&
+            !(archiveCode > 0 && currentCode > 0 && archiveCode < currentCode)
 
     private fun archiveProblem(context: Context, file: File, info: ReleaseInfo): String? {
         val archive = try {
@@ -551,12 +769,17 @@ object UpdateChecker {
         } catch (e: Exception) {
             null
         }
+        val archiveCode = archive?.let {
+            if (Build.VERSION.SDK_INT >= 28) it.longVersionCode
+            else @Suppress("DEPRECATION") it.versionCode.toLong()
+        } ?: 0L
         return if (archiveMatches(
                 archive?.packageName, archive?.versionName,
-                context.packageName, info.versionName
+                context.packageName, info.versionName,
+                archiveCode, currentVersionCode(context)
             )
         ) null
-        else "Downloaded APK is not PhotoCraft Express ${info.versionName}."
+        else "Downloaded APK is not an installable PhotoCraft Express ${info.versionName} build."
     }
 
     /**
@@ -581,7 +804,9 @@ object UpdateChecker {
             fingerprint = latest.fingerprint,
             installedFingerprint = installed,
             dismissedFingerprint = dismissedFingerprint(context),
-            manual = manual
+            manual = manual,
+            currentCode = currentVersionCode(context),
+            assetName = latest.assetName
         )
         Diagnostics.log(
             "update",
@@ -649,8 +874,11 @@ object UpdateChecker {
         }
     }
 
-    /** Fetches the latest release from GitHub. Null on any failure. */
-    suspend fun fetchLatest(): ReleaseInfo? = withContext(Dispatchers.IO) {
+    /** Fetches the latest release from GitHub. Null on any failure.
+     *  Records the attempt time, which the warm-resume recheck
+     *  measures from. */
+    suspend fun fetchLatest(context: Context): ReleaseInfo? = withContext(Dispatchers.IO) {
+        recordCheckAttempt(context)
         try {
             val url = URL("https://api.github.com/repos/$REPO/releases/latest")
             val conn = url.openConnection() as HttpURLConnection

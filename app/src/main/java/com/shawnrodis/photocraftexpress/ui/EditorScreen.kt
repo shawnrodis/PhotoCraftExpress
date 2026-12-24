@@ -154,13 +154,17 @@ import kotlinx.coroutines.withTimeoutOrNull
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(
-    source: PixelImage,
+    prepared: BitmapBridge.PreparedEditor,
     sourceUri: Uri,
     onBack: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
     onReinstall: () -> Unit = {},
     onCaptureScreen: () -> Unit = {}
 ) {
+    // Source bitmap + preview/thumbnail bases arrive prepared off
+    // the main thread (BitmapBridge.prepareEditorOpen); first
+    // composition does no full-size bitmap work.
+    val source = prepared.source
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -273,11 +277,63 @@ fun EditorScreen(
     var showAbout by remember { mutableStateOf(false) }
 
     // --- Source, analysis, preview -------------------------------------
-    val sourceBitmap = remember(source) { BitmapBridge.toBitmap(source) }
-    var analysis by remember { mutableStateOf<FaceAnalysis.Result?>(null) }
-    LaunchedEffect(sourceBitmap) {
-        analysis = FaceAnalysis.analyze(sourceBitmap)
+    val sourceBitmap = prepared.sourceBitmap
+    // ML is deferred to first dependent tool (v0.2.11 patch): face
+    // detection and segmentation run independently, only when the
+    // open tool or an existing edit needs them (mlNeedsFor), never
+    // on photo open. Each half is requested at most once per photo;
+    // a null half means "not run yet", which the panels show as a
+    // detecting state instead of a false "no face/person".
+    var faceResult by remember(sourceBitmap) {
+        mutableStateOf<List<FaceAnalysis.DetectedFace>?>(null)
     }
+    var personResult by remember(sourceBitmap) {
+        mutableStateOf<FaceAnalysis.PersonResult?>(null)
+    }
+    var faceRequested by remember(sourceBitmap) { mutableStateOf(false) }
+    var personRequested by remember(sourceBitmap) { mutableStateOf(false) }
+    val mlNeeds = mlNeedsFor(tool, cur)
+    val currentSourceBitmap by rememberUpdatedState(sourceBitmap)
+    LaunchedEffect(sourceBitmap, mlNeeds.faces, mlNeeds.person) {
+        // Launched in the composition scope, not this effect:
+        // switching tools must not cancel an analysis already
+        // running (its requested flag is already set, so a
+        // cancelled run would never be retried).
+        if (mlNeeds.faces && !faceRequested) {
+            faceRequested = true
+            val bmp = sourceBitmap
+            scope.launch {
+                val faces = FaceAnalysis.analyze(
+                    bmp, needFaces = true, needPerson = false
+                ).faces
+                if (currentSourceBitmap === bmp) faceResult = faces
+            }
+        }
+        if (mlNeeds.person && !personRequested) {
+            personRequested = true
+            val bmp = sourceBitmap
+            scope.launch {
+                val result = FaceAnalysis.analyze(
+                    bmp, needFaces = false, needPerson = true
+                )
+                if (currentSourceBitmap === bmp) {
+                    personResult = FaceAnalysis.PersonResult(
+                        result.personMask, result.personFound
+                    )
+                }
+            }
+        }
+    }
+    val analysis = remember(faceResult, personResult) {
+        if (faceResult == null && personResult == null) null
+        else FaceAnalysis.Result(
+            faces = faceResult ?: emptyList(),
+            personMask = personResult?.personMask,
+            personFound = personResult?.personFound == true
+        )
+    }
+    val faceAnalyzing = mlNeeds.faces && faceResult == null
+    val personAnalyzing = mlNeeds.person && personResult == null
     val hasFace = analysis?.faces?.isNotEmpty() == true
     val personFound = analysis?.personFound == true
 
@@ -290,9 +346,8 @@ fun EditorScreen(
     // the viewport keep the dark placeholder until scrolled into view.
     // The cache resets with the photo.
     var lookThumbs by remember(sourceBitmap) { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
-    val lookThumbBase = remember(sourceBitmap) {
-        BitmapBridge.downscale(source, 240)
-    }
+    // Prepared off the main thread with the rest of editor-open.
+    val lookThumbBase = prepared.lookThumbBase
     val lookThumbScope = rememberCoroutineScope()
     val lookThumbInflight = remember(sourceBitmap) { mutableSetOf<String>() }
     fun requestLookThumbs(ids: List<String>) {
@@ -362,7 +417,11 @@ fun EditorScreen(
     // Without a detected person all three fall back to the plain photo
     // and the panel shows its "No person found" notice instead.
     var maskThumbs by remember(sourceBitmap) { mutableStateOf<Map<AdjustMask, Bitmap>>(emptyMap()) }
-    LaunchedEffect(sourceBitmap, analysis) {
+    // Only the Adjustments panel shows these, so they render when
+    // that tool is open (and re-render when segmentation lands),
+    // not on every photo open.
+    LaunchedEffect(sourceBitmap, analysis, tool) {
+        if (tool != EditorTool.Adjustments) return@LaunchedEffect
         maskThumbs = withContext(Dispatchers.Default) {
             val smallPx = BitmapBridge.downscale(source, 120)
             val fullBmp = BitmapBridge.toBitmap(smallPx)
@@ -408,20 +467,13 @@ fun EditorScreen(
     val applyCrop = tool != EditorTool.Crop || cropTab == CropTab.TRANSFORM
 
     var preview by remember { mutableStateOf<Bitmap?>(null) }
-    // The 1024px preview base is cached: previously every preview render
-    // converted the full-resolution source bitmap and downscaled it again.
-    // The pipeline never mutates its input (every stage allocates), so
-    // sharing this base across renders is safe.
-    val previewBase = remember(sourceBitmap) {
-        BitmapBridge.downscale(source, 1024)
-    }
-    // Drag-time 512px base (v0.2.5 lag fix): derived from the cached
-    // 1024px base, so no extra load or decode cost. The worker renders
-    // this while a drag is in flight and the full base on release — the
-    // standard low-res-while-dragging pattern.
-    val previewBaseDrag = remember(previewBase) {
-        BitmapBridge.downscale(previewBase, 512)
-    }
+    // The 1024px preview base and its 512px drag-time base arrive
+    // prepared off the main thread (prepareEditorOpen); previously
+    // both downscales ran in remember{} during first composition.
+    // The pipeline never mutates its input (every stage allocates),
+    // so sharing these bases across renders is safe.
+    val previewBase = prepared.previewBase
+    val previewBaseDrag = prepared.previewBaseDrag
     // Live-slider render worker (v0.2.2 fix). Slider drags must update
     // the canvas DURING the drag, not only on release. The v0.2.1
     // approach — LaunchedEffect(cur) with cooperative cancellation —
@@ -515,7 +567,7 @@ fun EditorScreen(
         beforeBitmap = withContext(Dispatchers.Default) {
             BitmapBridge.toBitmap(
                 PixelPipeline.render(
-                    BitmapBridge.downscale(source, 1024),
+                    previewBase,
                     geometryState, true
                 )
             )
@@ -1309,6 +1361,7 @@ fun EditorScreen(
                     mask = cur.adjustMask,
                     onMask = { commitDirect(cur.copy(adjustMask = it)) },
                     personFound = personFound,
+                    personAnalyzing = personAnalyzing,
                     adjustThumbs = adjustThumbs,
                     maskThumbs = maskThumbs,
                     onVisibleAdjustThumbs = { requestAdjustThumbs(it) }
@@ -1368,6 +1421,7 @@ fun EditorScreen(
                 EditorTool.Face -> Box(Modifier.verticalScroll(rememberScrollState())) {
                     FacePanel(
                         hasFace = hasFace,
+                        analyzing = faceAnalyzing,
                         face = cur.face,
                         onDraft = { draftTo(cur.copy(face = it)) },
                         onCommit = { commitDraft() }
@@ -1384,6 +1438,7 @@ fun EditorScreen(
                 EditorTool.Makeup -> Box(Modifier.verticalScroll(rememberScrollState())) {
                     MakeupPanel(
                         hasFace = hasFace,
+                        analyzing = faceAnalyzing,
                         lipColor = cur.makeupLipColor,
                         lip = cur.makeupLip,
                         blush = cur.makeupBlush,
@@ -1418,6 +1473,7 @@ fun EditorScreen(
                 EditorTool.Background -> Box(Modifier.verticalScroll(rememberScrollState())) {
                     BackgroundPanel(
                         personFound = personFound,
+                        analyzing = personAnalyzing,
                         fx = cur.background,
                         onDraft = { draftTo(cur.copy(background = it)) },
                         onCommit = { commitDraft() }
@@ -1624,6 +1680,7 @@ fun EditorScreen(
                     EyesPanel(
                         mode = eyesMode,
                         hasFace = hasFace,
+                        analyzing = faceAnalyzing,
                         enhance = cur.eyesEnhance,
                         brushSize = eyeBrush,
                         onMode = { eyesMode = it },

@@ -102,17 +102,27 @@ object Exporter {
             return@withContext RenderResult(null, "Could not load the full-resolution photo.")
         }
         val rendered = try {
-            val fullBmp = BitmapBridge.toBitmap(full)
-            val analysis = FaceAnalysis.analyze(fullBmp)
-            val faceData = analysis.faces.firstOrNull()?.let {
+            // Only the ML the edits use (v0.2.11 patch): a plain
+            // look/adjustment export runs neither model and never
+            // materializes the full-size bitmap they would need.
+            val needs = mlNeedsFor(null, state)
+            val analysis = if (needs.any) {
+                FaceAnalysis.analyze(
+                    BitmapBridge.toBitmap(full),
+                    needFaces = needs.faces, needPerson = needs.person
+                )
+            } else {
+                null
+            }
+            val faceData = analysis?.faces?.firstOrNull()?.let {
                 FaceAnalysis.mapFace(
                     it, state, true,
-                    fullBmp.width.toFloat() / fullBmp.height
+                    full.width.toFloat() / full.height
                 )
             }
             PixelPipeline.render(
                 full, state, true,
-                RenderAssets(faceData, analysis.personMask)
+                RenderAssets(faceData, analysis?.personMask)
             )
         } catch (e: OutOfMemoryError) {
             Diagnostics.error("export", "render failed: out of memory", e)
