@@ -46,7 +46,11 @@ object SamplePhoto {
                     val t = (v / horizon)
                     c = mix(pal[0], pal[1], t * t * 0.92f + t * 0.08f)
                     // Sun disc + glow.
-                    val d = sqrt((u - sunX) * (u - sunX) * 1.78f + (v - sunY) * (v - sunY))
+                    val aspect = width.toFloat() / height
+                    val d = sqrt(
+                        (u - sunX) * (u - sunX) * aspect * aspect +
+                            (v - sunY) * (v - sunY)
+                    )
                     if (d < 0.055f) {
                         c = mix(c, 0xFFF3D6, 0.95f)
                     } else {

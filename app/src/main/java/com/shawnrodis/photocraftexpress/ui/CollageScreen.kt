@@ -68,7 +68,7 @@ fun CollageScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var bitmaps by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var bitmaps by remember { mutableStateOf(demoBitmaps ?: emptyList()) }
     var layout by remember { mutableStateOf(CollageMath.Layout.GRID) }
     var aspect by remember { mutableStateOf(1f) }
     var spacing by remember { mutableStateOf(0.015f) }
@@ -93,7 +93,16 @@ fun CollageScreen(
     // tick blocked a frame). The short delay lets rapid ticks
     // cancel before a render starts; the previous preview stays
     // on screen meanwhile.
-    var preview by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    // Demo bitmaps are already in hand, so their preview renders
+    // up front instead of after the loading effect — the
+    // screenshot tour's collage stop is never a loading screen.
+    var preview by remember {
+        mutableStateOf(
+            demoBitmaps?.takeIf { it.isNotEmpty() }?.let {
+                renderCollage(it, layout, aspect, spacing, background, longEdge = 1080)
+            }
+        )
+    }
     LaunchedEffect(bitmaps, layout, aspect, spacing, background) {
         if (bitmaps.isEmpty()) {
             preview = null
@@ -193,8 +202,9 @@ fun CollageScreen(
             Spacer(Modifier.height(8.dp))
             Row(Modifier.padding(horizontal = 16.dp)) {
                 Button(
-                    enabled = !busy && bitmaps.isNotEmpty() && uris.isNotEmpty(),
+                    enabled = !busy && bitmaps.isNotEmpty(),
                     onClick = {
+                        if (uris.isEmpty()) return@Button
                         busy = true
                         scope.launch {
                             val bmp = withContext(Dispatchers.IO) {
@@ -216,8 +226,9 @@ fun CollageScreen(
                 ) { Text("Save") }
                 Spacer(Modifier.padding(horizontal = 6.dp))
                 Button(
-                    enabled = !busy && bitmaps.isNotEmpty() && uris.isNotEmpty(),
+                    enabled = !busy && bitmaps.isNotEmpty(),
                     onClick = {
+                        if (uris.isEmpty()) return@Button
                         busy = true
                         scope.launch {
                             val bmp = withContext(Dispatchers.IO) {
