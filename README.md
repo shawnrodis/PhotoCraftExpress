@@ -94,8 +94,8 @@ thread.
 Patch (2026-12-24): v0.2.11 re-uploaded with the staged-rollout
 wait removed — updates download and verify as soon as they are
 detected, including while editing or in fullscreen. Only the
-installer prompt still waits out editing/fullscreen and my
-Tue–Sat 12:30–9pm ET work hours. Manual buttons unchanged.
+installer prompt still waits out fullscreen. Manual
+buttons unchanged.
 
 Patch (2026-12-24): v0.2.11 re-uploaded again after an
 auto-install audit. Downloads now fail closed (no published
