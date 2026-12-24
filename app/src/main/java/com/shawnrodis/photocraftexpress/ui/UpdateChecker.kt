@@ -2,6 +2,7 @@ package com.shawnrodis.photocraftexpress.ui
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -13,6 +14,11 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+import kotlin.random.Random
 
 /**
  * In-app updates: the app checks GitHub Releases every time it opens;
@@ -40,8 +46,23 @@ import java.security.MessageDigest
  * unchanged, so the pending record is dropped and the patch is
  * offered again instead of being baselined away forever.
  *
- * Nothing ever installs silently — the user always taps Download,
- * then taps Install in the system prompt.
+ * Fleet behaviour (v0.2.11): checks on opening (after a short
+ * cold-start jitter) and periodically while the app stays open,
+ * with exponential backoff + jitter after failures. An available
+ * update or same-version patch is downloaded and verified
+ * automatically and handed straight to the system installer — no
+ * in-app press. Android still shows its own install confirmation;
+ * no sideloaded app can install truly silently, and that system
+ * prompt is the limit. Auto-presentation is quietly deferred
+ * during work hours (Tue-Sat 12:30-21:00 America/New_York), while
+ * editing/fullscreen, until this device's staged-rollout slot
+ * (~1 h window after publish), and for 24 h after an auto-presented
+ * asset (e.g. the installer was cancelled). The manual About-dialog
+ * check bypasses all of that. Before installing, the current APK
+ * is stashed for rollback; Android refuses downgrades, so rollback
+ * only works to a same-or-higher versionCode build (in practice a
+ * same-version patch). A dismissible changelog note is shown once
+ * after the new build is actually installed.
  */
 object UpdateChecker {
 
@@ -52,6 +73,17 @@ object UpdateChecker {
     private const val KEY_DISMISSED_FINGERPRINT = "update_dismissed_fingerprint"
     private const val KEY_PENDING_FINGERPRINT = "update_pending_fingerprint"
     private const val KEY_PENDING_LAST_UPDATE_TIME = "update_pending_last_update_time"
+    private const val KEY_SEED = "update_device_seed"
+    private const val KEY_STATUS = "update_status"
+    private const val KEY_STATUS_AT = "update_status_at"
+    private const val KEY_AUTO_PRESENTED_FP = "update_auto_presented_fingerprint"
+    private const val KEY_AUTO_PRESENTED_AT = "update_auto_presented_at"
+    private const val KEY_CHANGELOG_VERSION = "update_changelog_version"
+    private const val KEY_CHANGELOG_NOTES = "update_changelog_notes"
+    private const val KEY_CHANGELOG_WITNESS = "update_changelog_witness"
+    private const val KEY_ROLLBACK_VERSION = "update_rollback_version"
+    private const val KEY_ROLLBACK_CODE = "update_rollback_code"
+    private const val KEY_ROLLBACK_WITNESS = "update_rollback_witness"
 
     data class ReleaseInfo(
         val tag: String,
@@ -61,7 +93,8 @@ object UpdateChecker {
         val assetName: String = "",
         val assetSize: Long = 0,
         val assetUpdatedAt: String = "",
-        val assetDigest: String = ""
+        val assetDigest: String = "",
+        val publishedAtMs: Long = 0
     ) {
         /** name|size|updated_at|digest of the release APK asset. */
         val fingerprint: String
@@ -73,14 +106,20 @@ object UpdateChecker {
     fun assetFingerprint(name: String, size: Long, updatedAt: String, digest: String): String =
         "$name|$size|$updatedAt|$digest"
 
-    /** The APK asset name for a version — exact match, like desktop. */
+    /** The universal APK asset name for a version — exact match. */
     fun expectedAssetName(version: String): String = "PhotoCraftExpress_v$version.apk"
+
+    /** Per-ABI asset (arm64 split); the universal asset stays published
+     *  so older updaters that only know the universal name still work. */
+    fun abiAssetName(version: String, abi: String): String =
+        "PhotoCraftExpress_v${version}_$abi.apk"
 
     /** Version embedded in a fingerprint's asset name, if it is ours. */
     fun fingerprintVersion(fingerprint: String): String? {
         val name = fingerprint.substringBefore("|")
         if (!name.startsWith("PhotoCraftExpress_v") || !name.endsWith(".apk")) return null
         val v = name.removePrefix("PhotoCraftExpress_v").removeSuffix(".apk")
+            .substringBefore("_")
         return v.ifEmpty { null }
     }
 
@@ -142,6 +181,60 @@ object UpdateChecker {
         }
     }
 
+
+    // --- Auto-update policy (pure, unit-tested) ---
+
+    enum class AutoAction { PRESENT, DEFER_QUIET, DEFER_BUSY, DEFER_STAGED, DEFER_COOLDOWN }
+
+    /** Work hours: Tue-Sat 12:30-21:00 America/New_York. Auto-install
+     *  presentation waits; checking/downloading state stays quiet. */
+    fun isQuietTime(nowMs: Long): Boolean {
+        val z = Instant.ofEpochMilli(nowMs).atZone(ZoneId.of("America/New_York"))
+        if (z.dayOfWeek !in setOf(
+                DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY,
+                DayOfWeek.FRIDAY, DayOfWeek.SATURDAY
+            )
+        ) return false
+        val t = z.toLocalTime()
+        return !t.isBefore(LocalTime.of(12, 30)) && t.isBefore(LocalTime.of(21, 0))
+    }
+
+    /** This device's staged-rollout slot: publish time plus a
+     *  deterministic 0-59 minute offset from the per-device seed. */
+    fun stagedEligibleAt(publishedAtMs: Long, seed: Long): Long =
+        if (publishedAtMs <= 0) 0 else publishedAtMs + Math.floorMod(seed, 60L) * 60_000L
+
+    fun autoAction(
+        nowMs: Long,
+        publishedAtMs: Long,
+        seed: Long,
+        busy: Boolean,
+        fingerprint: String,
+        lastPresentedFingerprint: String,
+        lastPresentedAtMs: Long
+    ): AutoAction = when {
+        fingerprint.isNotEmpty() && fingerprint == lastPresentedFingerprint &&
+            nowMs - lastPresentedAtMs < 24L * 60 * 60 * 1000 -> AutoAction.DEFER_COOLDOWN
+        busy -> AutoAction.DEFER_BUSY
+        isQuietTime(nowMs) -> AutoAction.DEFER_QUIET
+        nowMs < stagedEligibleAt(publishedAtMs, seed) -> AutoAction.DEFER_STAGED
+        else -> AutoAction.PRESENT
+    }
+
+    /** Periodic re-check while open: ~6 h plus up to 30 min jitter. */
+    fun periodicDelayMs(seed: Long): Long =
+        6L * 60 * 60 * 1000 + Math.floorMod(seed, 30L) * 60_000L
+
+    /** Failure backoff: 15 min doubling to a 6 h cap, + up to 10% jitter. */
+    fun backoffDelayMs(failures: Int, seed: Long): Long {
+        val shift = (failures - 1).coerceIn(0, 5)
+        val base = minOf(15L * 60 * 1000 shl shift, 6L * 60 * 60 * 1000)
+        return base + Math.floorMod(seed + failures * 7919L, base / 10 + 1)
+    }
+
+    /** Cold-start jitter so the first check never competes with launch. */
+    fun initialDelayMs(seed: Long): Long = 3_000L + Math.floorMod(seed, 7_000L)
+
     // --- Persisted update state (installed / dismissed fingerprint) ---
 
     fun installedFingerprint(context: Context): String =
@@ -164,6 +257,146 @@ object UpdateChecker {
             .putString(KEY_DISMISSED_FINGERPRINT, fingerprint).apply()
     }
 
+    /** Stable per-device seed for jitter / staged rollout. */
+    fun deviceSeed(context: Context): Long {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        var seed = prefs.getLong(KEY_SEED, 0L)
+        if (seed == 0L) {
+            seed = Random.nextLong().let { if (it == 0L) 1L else it }
+            prefs.edit().putLong(KEY_SEED, seed).apply()
+        }
+        return seed
+    }
+
+    /** One-line update status for the About/diagnostics section. */
+    fun recordStatus(context: Context, status: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_STATUS, status)
+            .putLong(KEY_STATUS_AT, System.currentTimeMillis()).apply()
+        Diagnostics.log("update", "status: $status")
+    }
+
+    fun statusLine(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val status = prefs.getString(KEY_STATUS, "") ?: ""
+        if (status.isEmpty()) return "Updates: not checked yet this install."
+        val at = prefs.getLong(KEY_STATUS_AT, 0L)
+        val whenText = if (at > 0) {
+            " (" + java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US)
+                .format(java.util.Date(at)) + ")"
+        } else ""
+        return "Updates: $status$whenText"
+    }
+
+    fun recordAutoPresented(context: Context, fingerprint: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_AUTO_PRESENTED_FP, fingerprint)
+            .putLong(KEY_AUTO_PRESENTED_AT, System.currentTimeMillis()).commit()
+    }
+
+    fun lastAutoPresented(context: Context): Pair<String, Long> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return (prefs.getString(KEY_AUTO_PRESENTED_FP, "") ?: "") to
+            prefs.getLong(KEY_AUTO_PRESENTED_AT, 0L)
+    }
+
+    data class Changelog(val version: String, val notes: String)
+
+    /** Remember the notes to show once, after this install lands. */
+    fun recordPendingChangelog(context: Context, info: ReleaseInfo) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_CHANGELOG_VERSION, info.versionName)
+            .putString(KEY_CHANGELOG_NOTES, info.notes)
+            .putLong(KEY_CHANGELOG_WITNESS, packageLastUpdateTime(context))
+            .commit()
+    }
+
+    /**
+     * The changelog to show now, or null. Only once the running build
+     * is the recorded version AND the package actually changed since
+     * the installer was launched (a cancelled prompt shows nothing).
+     */
+    fun pendingChangelog(context: Context, currentVersion: String): Changelog? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val version = prefs.getString(KEY_CHANGELOG_VERSION, "") ?: ""
+        if (version.isEmpty() || compareVersions(version, currentVersion) != 0) return null
+        val witness = prefs.getLong(KEY_CHANGELOG_WITNESS, 0L)
+        if (witness == 0L || packageLastUpdateTime(context) == witness) return null
+        return Changelog(version, prefs.getString(KEY_CHANGELOG_NOTES, "") ?: "")
+    }
+
+    fun clearChangelog(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(KEY_CHANGELOG_VERSION).remove(KEY_CHANGELOG_NOTES)
+            .remove(KEY_CHANGELOG_WITNESS).apply()
+    }
+
+    // --- Rollback stash ---
+    // Android refuses to install a lower versionCode over a higher
+    // one, so rollback can only reinstall a same-or-higher build —
+    // in practice undoing a same-version patch. The stash is the
+    // currently installed APK, copied before an update installs.
+
+    private fun rollbackFile(context: Context): File =
+        File(File(context.filesDir, "updates").apply { mkdirs() }, "previous.apk")
+
+    /** Copies the installed APK aside (skipped if already stashed for
+     *  this exact package state). Call off the main thread. */
+    fun stashCurrentApk(context: Context, currentVersion: String) {
+        try {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val witness = packageLastUpdateTime(context)
+            val file = rollbackFile(context)
+            if (file.isFile && prefs.getLong(KEY_ROLLBACK_WITNESS, 0L) == witness &&
+                witness != 0L
+            ) return
+            val source = File(context.applicationInfo.sourceDir)
+            if (!source.isFile) return
+            val tmp = File(file.parentFile, "previous.apk.part")
+            source.inputStream().use { input ->
+                FileOutputStream(tmp).use { output -> input.copyTo(output) }
+            }
+            if (!tmp.renameTo(file)) { tmp.delete(); return }
+            val code = currentVersionCode(context)
+            prefs.edit()
+                .putString(KEY_ROLLBACK_VERSION, currentVersion)
+                .putLong(KEY_ROLLBACK_CODE, code)
+                .putLong(KEY_ROLLBACK_WITNESS, witness).apply()
+            Diagnostics.log(
+                "update", "rollback stash saved: $currentVersion ($code), ${file.length()} bytes"
+            )
+        } catch (e: Exception) {
+            Diagnostics.error("update", "rollback stash failed", e)
+        }
+    }
+
+    /** Stashed version, when a rollback APK is on disk. */
+    fun rollbackVersion(context: Context): String? {
+        val v = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_ROLLBACK_VERSION, "") ?: ""
+        return if (v.isNotEmpty() && rollbackFile(context).isFile) v else null
+    }
+
+    /** True only when Android would accept the stash (no downgrade). */
+    fun canRollback(context: Context): Boolean {
+        if (rollbackVersion(context) == null) return false
+        val stashCode = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong(KEY_ROLLBACK_CODE, 0L)
+        val currentCode = currentVersionCode(context)
+        return stashCode > 0 && currentCode > 0 && stashCode >= currentCode &&
+            packageLastUpdateTime(context) !=
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getLong(KEY_ROLLBACK_WITNESS, 0L)
+    }
+
+    /** Hands the stashed APK to the system installer. */
+    fun installRollback(context: Context): Boolean {
+        val file = rollbackFile(context)
+        if (!file.isFile) return false
+        Diagnostics.log("update", "rollback installer launched for ${rollbackVersion(context)}")
+        return installApk(context, file)
+    }
+
     /**
      * Pure promotion rule: a pending fingerprint becomes the installed
      * baseline only when the package actually changed since it was
@@ -182,6 +415,15 @@ object UpdateChecker {
         if (currentLastUpdateTime == witnessLastUpdateTime) return false
         val v = fingerprintVersion(pendingFingerprint) ?: return false
         return compareVersions(v, currentVersion) == 0
+    }
+
+    private fun currentVersionCode(context: Context): Long = try {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        // longVersionCode is API 28+; minSdk is 26.
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode
+        else @Suppress("DEPRECATION") info.versionCode.toLong()
+    } catch (e: Exception) {
+        0L
     }
 
     private fun packageLastUpdateTime(context: Context): Long = try {
@@ -269,14 +511,22 @@ object UpdateChecker {
         return result
     }
 
-    /** Parses a GitHub "latest release" JSON body. Null on bad input. */
-    fun parseLatest(json: String): ReleaseInfo? {
+    /**
+     * Parses a GitHub "latest release" JSON body. Null on bad input.
+     * Prefers the arm64 split asset on arm64 devices (roughly 20 MB
+     * smaller: no armeabi-v7a native libraries); everyone else, and
+     * any release without a split, gets the universal asset.
+     */
+    fun parseLatest(json: String, supportedAbis: List<String> = emptyList()): ReleaseInfo? {
         return try {
             val obj = JSONObject(json)
             val tag = obj.optString("tag_name", "")
             if (tag.isEmpty()) return null
             val version = tag.removePrefix("v")
-            val want = expectedAssetName(version)
+            val wanted = buildList {
+                if ("arm64-v8a" in supportedAbis) add(abiAssetName(version, "arm64-v8a"))
+                add(expectedAssetName(version))
+            }
             var apkUrl: String? = null
             var assetName = ""
             var assetSize = 0L
@@ -284,18 +534,23 @@ object UpdateChecker {
             var assetDigest = ""
             val assets = obj.optJSONArray("assets")
             if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
-                    // Exact asset name for this release, same strictness
-                    // as the desktop updater.
-                    if (a.optString("name", "") == want) {
-                        apkUrl = a.optString("browser_download_url", null)
-                        assetName = want
-                        assetSize = a.optLong("size", 0)
-                        assetUpdatedAt = a.optString("updated_at", "")
-                        assetDigest = a.optString("digest", "")
-                        break
+                for (want in wanted) {
+                    var found = false
+                    for (i in 0 until assets.length()) {
+                        val a = assets.getJSONObject(i)
+                        // Exact asset name for this release, same
+                        // strictness as the desktop updater.
+                        if (a.optString("name", "") == want) {
+                            apkUrl = a.optString("browser_download_url", null)
+                            assetName = want
+                            assetSize = a.optLong("size", 0)
+                            assetUpdatedAt = a.optString("updated_at", "")
+                            assetDigest = a.optString("digest", "")
+                            found = true
+                            break
+                        }
                     }
+                    if (found) break
                 }
             }
             ReleaseInfo(
@@ -306,7 +561,10 @@ object UpdateChecker {
                 assetName = assetName,
                 assetSize = assetSize,
                 assetUpdatedAt = assetUpdatedAt,
-                assetDigest = assetDigest
+                assetDigest = assetDigest,
+                publishedAtMs = try {
+                    Instant.parse(obj.optString("published_at", "")).toEpochMilli()
+                } catch (e: Exception) { 0L }
             )
         } catch (e: Exception) {
             null
@@ -328,7 +586,7 @@ object UpdateChecker {
             }
             val body = conn.inputStream.bufferedReader().readText()
             conn.disconnect()
-            val info = parseLatest(body)
+            val info = parseLatest(body, Build.SUPPORTED_ABIS?.toList() ?: emptyList())
             if (info == null) {
                 Diagnostics.error("update", "check failed: could not parse the latest release")
             }
@@ -386,7 +644,10 @@ object UpdateChecker {
 
     /**
      * Downloads the release APK into cache/updates/ and verifies it.
-     * Returns the file on success; null on failure (a file that fails
+     * A previously downloaded file that still verifies is reused
+     * (no re-download on retry); an interrupted download resumes
+     * with a Range request when the server allows it. Returns the
+     * file on success; null on failure (a file that fails
      * verification is deleted). [onError] gets a short reason.
      */
     suspend fun downloadApk(
@@ -399,24 +660,40 @@ object UpdateChecker {
             onError("This release has no APK attached.")
             return@withContext null
         }
-        Diagnostics.log(
-            "update", "download start: ${info.assetName} (${info.assetSize} bytes)"
-        )
         try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val file = File(dir, info.assetName.ifEmpty { expectedAssetName(info.versionName) })
+            if (file.isFile && verifyDownload(file, info) == null) {
+                Diagnostics.log("update", "download reused verified cache: ${file.name}")
+                return@withContext file
+            }
+            Diagnostics.log(
+                "update", "download start: ${info.assetName} (${info.assetSize} bytes)"
+            )
+            val part = File(dir, file.name + ".part")
+            if (info.assetSize > 0 && part.length() >= info.assetSize) part.delete()
+            val resumeFrom = if (part.isFile) part.length() else 0L
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 20000
             conn.readTimeout = 60000
-            if (conn.responseCode != 200) {
-                Diagnostics.error("update", "download failed: HTTP ${conn.responseCode}")
+            if (resumeFrom > 0) conn.setRequestProperty("Range", "bytes=$resumeFrom-")
+            val code = conn.responseCode
+            if (code != 200 && code != 206) {
+                Diagnostics.error("update", "download failed: HTTP $code")
                 onError("Download failed.")
                 return@withContext null
             }
+            val append = code == 206 && resumeFrom > 0
             conn.inputStream.use { input ->
-                FileOutputStream(file).use { output -> input.copyTo(output) }
+                FileOutputStream(part, append).use { output -> input.copyTo(output) }
             }
             conn.disconnect()
+            if (file.exists()) file.delete()
+            if (!part.renameTo(file)) {
+                Diagnostics.error("update", "download failed: could not finalize file")
+                onError("Download failed.")
+                return@withContext null
+            }
             val problem = verifyDownload(file, info)
             if (problem != null) {
                 Diagnostics.error("update", "download verification failed: $problem")

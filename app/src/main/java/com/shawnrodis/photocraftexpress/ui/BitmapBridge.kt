@@ -33,8 +33,12 @@ object BitmapBridge {
         val scale = maxLongEdge.toFloat() / longEdge
         val nw = max(1, (img.width * scale).toInt())
         val nh = max(1, (img.height * scale).toInt())
-        val scaled = Bitmap.createScaledBitmap(toBitmap(img), nw, nh, true)
-        return toPixelImage(scaled)
+        val full = toBitmap(img)
+        val scaled = Bitmap.createScaledBitmap(full, nw, nh, true)
+        if (scaled !== full) full.recycle()
+        val out = toPixelImage(scaled)
+        scaled.recycle()
+        return out
     }
 
     /**
@@ -93,6 +97,7 @@ object BitmapBridge {
         // The power-of-two sampler can leave us slightly over the caps for
         // extreme aspect ratios; finish with an exact scale if needed.
         val img = toPixelImage(bmp)
+        bmp.recycle()
         val overEdge = max(img.width, img.height) > maxLongEdge
         val overPixels = img.width.toLong() * img.height.toLong() > maxPixels
         return if (overEdge || overPixels) {
@@ -129,7 +134,9 @@ object BitmapBridge {
             else -> return bmp
         }
         return try {
-            Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+            val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+            if (rotated !== bmp) bmp.recycle()
+            rotated
         } catch (e: Exception) {
             bmp
         }

@@ -11,14 +11,16 @@ bottom tool carousel. All code and icons are original.
 I wanted that style of editor on my phone without a paywall, an account,
 or anything phoning home, so I built one.
 
-Latest version: **v0.2.10**.
+Latest version: **v0.2.11**.
 
 ## Download and install
 
 Grab the `.apk` from the
 [latest release](https://github.com/shawnrodis/PhotoCraftExpress/releases/latest)
-and install it. Android will ask you to allow installs from your browser
-or file manager the first time. There is no Play Store listing.
+and install it. Most phones are arm64 — the `_arm64-v8a.apk` is the
+smaller download; the plain `.apk` works on everything. Android will
+ask you to allow installs from your browser or file manager the first
+time. There is no Play Store listing.
 
 ## What's in it
 
@@ -51,13 +53,20 @@ than just a face, and Heal is a simple spot heal, not AI inpainting.
 ## Free, offline, no account
 
 No paywall, no sign-in, no cloud features, no ads. Editing happens
-entirely on your device. The only network use is the update check: the
-app checks GitHub Releases when it opens (and from a button in the About
-dialog), shows the notes for a newer version — or a patched build
-re-uploaded under the same version — and downloads the APK for the
-system installer if you tap Download. The download is verified against
-GitHub's published size and SHA-256 digest first. Nothing installs
-silently.
+entirely on your device. The only network use is updates: the app
+checks GitHub Releases when it opens and periodically while it stays
+open (with backoff if a check fails), and a newer version — or a
+patched build re-uploaded under the same version — downloads
+automatically, is verified against GitHub's published size and SHA-256
+digest, and is handed to the system installer with no in-app tap.
+Android still shows its own install confirmation; no sideloaded app
+can skip that. The installer is not presented during my work hours
+(Tue–Sat 12:30–9pm ET), while I'm editing, or until a short staged
+rollout window after a release; the About dialog's Check for updates
+and Reinstall / patch buttons bypass all of that. Before updating, the
+app saves the current build for rollback — Android won't install an
+older version over a newer one, so rollback only undoes a same-version
+patch. A short what's-new note shows once after an update lands.
 
 For bug reports there is a diagnostics log (About dialog, on by
 default, can be turned off): a small rotating local file recording
@@ -80,6 +89,14 @@ Android adaptive icons — the fox now sits inside the safe zone on the
 dark charcoal background, so launcher masks (circle, squircle, rounded
 square) no longer clip its tails. Legacy and round icons got the same
 inset treatment. No other changes.
+
+v0.2.11 (2026-12-24): automatic updates as described above, plus a
+smaller arm64 download (the universal APK is still published, so older
+copies update normally). Also faster: thumbnails decode at display
+size with a byte-bounded cache, collage previews render off the main
+thread, the editor stops re-copying the source photo for its thumbnail
+strips, and diagnostics logging no longer does disk I/O on the main
+thread.
 
 ## Building
 

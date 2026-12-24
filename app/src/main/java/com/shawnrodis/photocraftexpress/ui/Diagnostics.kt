@@ -63,6 +63,13 @@ object Diagnostics {
     private const val MAX_COPY_CHARS = 200_000
 
     private val lock = Any()
+
+    // File writes run on one background thread so logging (including
+    // the startup line) never does disk I/O on the main thread.
+    // Crash lines stay synchronous: the process is about to die.
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "diagnostics-writer").apply { isDaemon = true }
+    }
     private var appContext: Context? = null
     private var enabled = true
     private var crashHandlerInstalled = false
@@ -109,6 +116,18 @@ object Diagnostics {
     }
 
     private fun append(level: String, tag: String, message: String, throwable: Throwable?) {
+        if (level == "E" && tag == "crash") {
+            appendNow(level, tag, message, throwable)
+            return
+        }
+        try {
+            writer.execute { appendNow(level, tag, message, throwable) }
+        } catch (e: Exception) {
+            // Logging must never take the app down with it.
+        }
+    }
+
+    private fun appendNow(level: String, tag: String, message: String, throwable: Throwable?) {
         val context: Context
         synchronized(lock) {
             if (!enabled) return
@@ -159,12 +178,21 @@ object Diagnostics {
     }
 
     /** Whole log, oldest (rotated backup) first. Empty if none yet. */
-    fun readLog(context: Context): String = synchronized(lock) {
-        val dir = File(context.filesDir, LOG_DIR)
-        val parts = listOf(File(dir, LOG_BACKUP_NAME), File(dir, LOG_NAME))
-            .filter { it.isFile }
-            .mapNotNull { try { it.readText(Charsets.UTF_8) } catch (e: Exception) { null } }
-        parts.joinToString("")
+    fun readLog(context: Context): String {
+        // Flush queued writes first so a copy/share right after an
+        // event includes that event's line.
+        try {
+            writer.submit { }.get(2, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: Exception) { }
+        return synchronized(lock) {
+            val dir = File(context.filesDir, LOG_DIR)
+            val parts = listOf(File(dir, LOG_BACKUP_NAME), File(dir, LOG_NAME))
+                .filter { it.isFile }
+                .mapNotNull {
+                    try { it.readText(Charsets.UTF_8) } catch (e: Exception) { null }
+                }
+            parts.joinToString("")
+        }
     }
 
     /** Copies the recent log to the clipboard. False if there is none. */
@@ -276,6 +304,34 @@ fun DiagnosticsSection() {
             fontSize = 12.sp,
             color = Color(0xFF9E9E9E)
         )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            UpdateChecker.statusLine(context),
+            fontSize = 12.sp,
+            color = Color(0xFF9E9E9E)
+        )
+        val rollback = UpdateChecker.rollbackVersion(context)
+        if (rollback != null) {
+            if (UpdateChecker.canRollback(context)) {
+                TextButton(onClick = {
+                    if (!UpdateChecker.installRollback(context)) {
+                        Toast.makeText(
+                            context,
+                            "Allow installing unknown apps, then try again.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }) { Text("Roll back to previous $rollback build", maxLines = 1, softWrap = false) }
+            } else {
+                Text(
+                    "Previous build $rollback is saved, but Android does " +
+                        "not allow installing an older version over this " +
+                        "one, so it can only be restored by uninstalling first.",
+                    fontSize = 12.sp,
+                    color = Color(0xFF9E9E9E)
+                )
+            }
+        }
         Row {
             TextButton(onClick = {
                 Toast.makeText(

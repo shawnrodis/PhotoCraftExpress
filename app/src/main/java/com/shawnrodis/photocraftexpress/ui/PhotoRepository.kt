@@ -15,7 +15,21 @@ data class PhotoItem(val id: Long, val uri: Uri, val name: String)
 object PhotoRepository {
 
     private const val MAX_PHOTOS = 150
-    private val thumbCache = LruCache<Uri, Bitmap>(80)
+
+    // Byte-bounded (16 MiB), not count-bounded: 80 thumbnails at
+    // 360x360 ARGB was up to ~41 MB retained. Key includes the size
+    // bucket so the small "jump back in" thumb and the grid thumb
+    // don't evict/serve each other at the wrong resolution.
+    private val thumbCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    private fun cacheKey(uri: Uri, sizePx: Int): String = "$uri@$sizePx"
+
+    /** Synchronous cache peek so a recycled grid cell can paint its
+     *  thumbnail in the first frame instead of flashing placeholder. */
+    fun cachedThumbnail(uri: Uri, sizePx: Int): Bitmap? =
+        thumbCache.get(cacheKey(uri, sizePx))
 
     fun queryPhotos(context: Context): List<PhotoItem> {
         val items = mutableListOf<PhotoItem>()
@@ -26,7 +40,20 @@ object PhotoRepository {
         )
         val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
         try {
-            context.contentResolver.query(collection, projection, null, null, sortOrder)?.use { cursor ->
+            val cursor = if (Build.VERSION.SDK_INT >= 30) {
+                // Ask MediaStore for only the newest MAX_PHOTOS rows
+                // instead of materialising the whole library cursor.
+                val args = android.os.Bundle().apply {
+                    putString(
+                        android.content.ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sortOrder
+                    )
+                    putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, MAX_PHOTOS)
+                }
+                context.contentResolver.query(collection, projection, args, null)
+            } else {
+                context.contentResolver.query(collection, projection, null, null, sortOrder)
+            }
+            cursor?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
                 while (cursor.moveToNext() && items.size < MAX_PHOTOS) {
@@ -42,7 +69,7 @@ object PhotoRepository {
     }
 
     suspend fun loadThumbnail(context: Context, uri: Uri, sizePx: Int = 360): Bitmap? {
-        thumbCache.get(uri)?.let { return it }
+        thumbCache.get(cacheKey(uri, sizePx))?.let { return it }
         val bmp = try {
             if (Build.VERSION.SDK_INT >= 29) {
                 context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null)
@@ -52,7 +79,7 @@ object PhotoRepository {
         } catch (e: Exception) {
             null
         }
-        if (bmp != null) thumbCache.put(uri, bmp)
+        if (bmp != null) thumbCache.put(cacheKey(uri, sizePx), bmp)
         return bmp
     }
 }

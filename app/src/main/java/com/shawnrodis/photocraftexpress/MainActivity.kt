@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,7 @@ import com.shawnrodis.photocraftexpress.ui.PhotoCraftExpressTheme
 import com.shawnrodis.photocraftexpress.ui.PhotoRepository
 import com.shawnrodis.photocraftexpress.ui.UpdateChecker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -119,23 +121,140 @@ private fun AppRoot() {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("photocraft_express", Context.MODE_PRIVATE) }
 
-    // In-app updates: automatic check every time the app opens, plus a
-    // manual check and Reinstall / patch from the About dialog. The
-    // check compares version and APK asset fingerprint, so a
-    // same-version patched build is offered too; dismissing is per
-    // asset (silent checks stay quiet for that exact asset, manual
-    // checks always show it). Never silent install: the user always
-    // taps Download, then Install in the system prompt.
+    // In-app updates: fleet auto-update (below) plus a manual check
+    // and Reinstall / patch from the About dialog, which bypass the
+    // auto deferrals. The check compares version and APK asset
+    // fingerprint, so a same-version patched build is offered too.
+    var editingUri by remember { mutableStateOf<Uri?>(null) }
+    var collageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    val busyEditing by rememberUpdatedState(editingUri != null || collageUris.isNotEmpty())
     var updateInfo by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
     var updateIsPatch by remember { mutableStateOf(false) }
     var downloadingUpdate by remember { mutableStateOf(false) }
+    // Fleet auto-update: check on opening (after cold-start jitter)
+    // and periodically while open, backoff+jitter on failure. An
+    // available update/patch downloads, verifies, and goes straight
+    // to the system installer with no in-app press — Android's own
+    // install confirmation is the one prompt no sideloaded app can
+    // skip. Presentation defers quietly during work hours
+    // (Tue-Sat 12:30-21:00 ET), while editing/fullscreen, until the
+    // staged-rollout slot, and for 24 h after an auto-presentation.
+    // Manual check (About) bypasses all deferrals.
+    var changelog by remember {
+        mutableStateOf(UpdateChecker.pendingChangelog(context, BuildConfig.VERSION_NAME))
+    }
     LaunchedEffect(Unit) {
-        val latest = UpdateChecker.fetchLatest()
-        if (latest != null) {
+        val seed = UpdateChecker.deviceSeed(context)
+        delay(UpdateChecker.initialDelayMs(seed))
+        var failures = 0
+        while (true) {
+            val latest = UpdateChecker.fetchLatest()
+            if (latest == null) {
+                failures++
+                UpdateChecker.recordStatus(
+                    context, "check failed; retrying with backoff (attempt $failures)"
+                )
+                delay(UpdateChecker.backoffDelayMs(failures, seed))
+                continue
+            }
+            failures = 0
             when (UpdateChecker.decide(context, BuildConfig.VERSION_NAME, latest, manual = false)) {
-                UpdateChecker.Decision.AVAILABLE -> { updateIsPatch = false; updateInfo = latest }
-                UpdateChecker.Decision.PATCH_AVAILABLE -> { updateIsPatch = true; updateInfo = latest }
-                else -> Unit
+                UpdateChecker.Decision.AVAILABLE,
+                UpdateChecker.Decision.PATCH_AVAILABLE -> {
+                    val (lastFp, lastAt) = UpdateChecker.lastAutoPresented(context)
+                    val activity = context as? android.app.Activity
+                    val fullscreen = Build.VERSION.SDK_INT >= 30 &&
+                        activity?.window?.decorView?.rootWindowInsets
+                            ?.isVisible(android.view.WindowInsets.Type.statusBars()) == false
+                    when (UpdateChecker.autoAction(
+                        System.currentTimeMillis(), latest.publishedAtMs, seed,
+                        busy = busyEditing || fullscreen,
+                        fingerprint = latest.fingerprint,
+                        lastPresentedFingerprint = lastFp,
+                        lastPresentedAtMs = lastAt
+                    )) {
+                        UpdateChecker.AutoAction.PRESENT -> {
+                            UpdateChecker.recordStatus(
+                                context, "downloading ${latest.versionName} automatically"
+                            )
+                            var downloadError: String? = null
+                            val file = UpdateChecker.downloadApk(context, latest) {
+                                downloadError = it
+                            }
+                            if (file == null) {
+                                failures++
+                                UpdateChecker.recordStatus(
+                                    context,
+                                    "download failed (${downloadError ?: "unknown"}); will retry"
+                                )
+                                delay(UpdateChecker.backoffDelayMs(failures, seed))
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    UpdateChecker.stashCurrentApk(
+                                        context, BuildConfig.VERSION_NAME
+                                    )
+                                }
+                                UpdateChecker.recordPendingInstall(context, latest.fingerprint)
+                                UpdateChecker.recordPendingChangelog(context, latest)
+                                UpdateChecker.recordAutoPresented(context, latest.fingerprint)
+                                if (UpdateChecker.installApk(context, file)) {
+                                    UpdateChecker.recordStatus(
+                                        context,
+                                        "${latest.versionName} ready — confirm in the system installer"
+                                    )
+                                } else {
+                                    UpdateChecker.clearPendingInstall(context)
+                                    UpdateChecker.recordStatus(
+                                        context,
+                                        "${latest.versionName} downloaded; allow installing unknown apps to finish"
+                                    )
+                                    updateIsPatch =
+                                        !UpdateChecker.isNewer(latest.tag, BuildConfig.VERSION_NAME)
+                                    updateInfo = latest
+                                }
+                                delay(UpdateChecker.periodicDelayMs(seed))
+                            }
+                        }
+                        UpdateChecker.AutoAction.DEFER_BUSY -> {
+                            UpdateChecker.recordStatus(
+                                context, "${latest.versionName} available; waiting until you leave the editor"
+                            )
+                            delay(5L * 60 * 1000)
+                        }
+                        UpdateChecker.AutoAction.DEFER_QUIET -> {
+                            UpdateChecker.recordStatus(
+                                context, "${latest.versionName} available; deferred during work hours"
+                            )
+                            delay(15L * 60 * 1000)
+                        }
+                        UpdateChecker.AutoAction.DEFER_STAGED -> {
+                            UpdateChecker.recordStatus(
+                                context, "${latest.versionName} available; staged rollout slot not reached yet"
+                            )
+                            delay(10L * 60 * 1000)
+                        }
+                        UpdateChecker.AutoAction.DEFER_COOLDOWN -> {
+                            UpdateChecker.recordStatus(
+                                context, "${latest.versionName} was already presented; will offer again tomorrow (manual check bypasses)"
+                            )
+                            delay(UpdateChecker.periodicDelayMs(seed))
+                        }
+                    }
+                }
+                UpdateChecker.Decision.DISMISSED -> {
+                    UpdateChecker.recordStatus(context, "up to date (${latest.versionName} dismissed)")
+                    delay(UpdateChecker.periodicDelayMs(seed))
+                }
+                UpdateChecker.Decision.OLDER -> {
+                    UpdateChecker.recordStatus(
+                        context, "latest release ${latest.versionName} is older; not downgrading"
+                    )
+                    delay(UpdateChecker.periodicDelayMs(seed))
+                }
+                UpdateChecker.Decision.UP_TO_DATE -> {
+                    UpdateChecker.recordStatus(context, "up to date (${BuildConfig.VERSION_NAME})")
+                    delay(UpdateChecker.periodicDelayMs(seed))
+                }
             }
         }
     }
@@ -230,7 +349,6 @@ private fun AppRoot() {
         mutableStateOf(prefs.getString("last_photo_uri", null)?.let { Uri.parse(it) })
     }
 
-    var editingUri by remember { mutableStateOf<Uri?>(null) }
     var editorSource by remember { mutableStateOf<PixelImage?>(null) }
 
     fun openPhoto(uri: Uri) {
@@ -251,7 +369,6 @@ private fun AppRoot() {
         ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) openPhoto(uri) }
 
-    var collageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     val collagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(9)
     ) { uris -> if (uris.isNotEmpty()) { Diagnostics.log("image", "collage open ${uris.size} photos"); collageUris = uris } }
@@ -314,7 +431,31 @@ private fun AppRoot() {
         )
     }
 
-    // Update available dialog (from the launch check or the About button).
+    // Dismissible changelog note, shown once after an update lands.
+    val notes = changelog
+    if (notes != null) {
+        AlertDialog(
+            onDismissRequest = {
+                UpdateChecker.clearChangelog(context)
+                changelog = null
+            },
+            title = { Text("Updated to ${notes.version}") },
+            text = {
+                Text(
+                    notes.notes.ifBlank { "PhotoCraft Express was updated." }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    UpdateChecker.clearChangelog(context)
+                    changelog = null
+                }) { Text("OK") }
+            }
+        )
+    }
+
+    // Update dialog (manual check / reinstall, or auto-download
+    // blocked on the unknown-apps permission).
     val info = updateInfo
     if (info != null) {
         AlertDialog(
@@ -376,7 +517,13 @@ private fun AppRoot() {
                                 // if the package actually changed — a
                                 // cancelled installer prompt must not
                                 // baseline the patch away.
+                                withContext(Dispatchers.IO) {
+                                    UpdateChecker.stashCurrentApk(
+                                        context, BuildConfig.VERSION_NAME
+                                    )
+                                }
                                 UpdateChecker.recordPendingInstall(context, info.fingerprint)
+                                UpdateChecker.recordPendingChangelog(context, info)
                                 if (!UpdateChecker.installApk(context, file)) {
                                     UpdateChecker.clearPendingInstall(context)
                                     Toast.makeText(

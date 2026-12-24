@@ -12,8 +12,11 @@ android {
         applicationId = "com.shawnrodis.photocraftexpress"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.2.10"
+        // versionCode scheme from v0.2.11: base*10 + ABI offset
+        // (universal +0, arm64 split +1) so a split install can
+        // always upgrade to the next universal and vice versa.
+        versionCode = 140
+        versionName = "0.2.11"
 
         // ML Kit ships native libraries for four ABIs. The app ships to
         // physical phones/tablets only, so x86/x86_64 (emulator-only,
@@ -42,6 +45,20 @@ android {
                 keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "photocraft"
                 keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
             }
+        }
+    }
+
+    // ABI split (v0.2.11): arm64 phones download a split without
+    // the armeabi-v7a ML Kit libraries (~21 MB smaller). The
+    // universal APK is still built and published under the exact
+    // name older updaters expect, so v0.2.10 installs update
+    // normally; v0.2.11+ updaters prefer the split on arm64.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a")
+            isUniversalApk = true
         }
     }
 
@@ -134,4 +151,16 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Real org.json for unit tests (the Android stub jar throws).
     testImplementation("org.json:json:20240303")
+}
+
+// Arm64 split gets versionCode 141 (see scheme above).
+@Suppress("DEPRECATION")
+android.applicationVariants.all {
+    outputs.all {
+        val abi = filters.find { it.filterType == "ABI" }?.identifier
+        if (abi == "arm64-v8a") {
+            (this as com.android.build.gradle.internal.api.ApkVariantOutputImpl)
+                .versionCodeOverride = 141
+        }
+    }
 }

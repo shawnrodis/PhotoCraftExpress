@@ -81,9 +81,21 @@ fun CollageScreen(
         }
     }
 
-    val preview = remember(bitmaps, layout, aspect, spacing, background) {
-        if (bitmaps.isEmpty()) null
-        else renderCollage(bitmaps, layout, aspect, spacing, background, longEdge = 1080)
+    // Preview renders off the main thread (it used to render a
+    // 1080px collage inside composition, so every spacing-slider
+    // tick blocked a frame). The short delay lets rapid ticks
+    // cancel before a render starts; the previous preview stays
+    // on screen meanwhile.
+    var preview by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(bitmaps, layout, aspect, spacing, background) {
+        if (bitmaps.isEmpty()) {
+            preview = null
+        } else {
+            kotlinx.coroutines.delay(16)
+            preview = withContext(Dispatchers.Default) {
+                renderCollage(bitmaps, layout, aspect, spacing, background, longEdge = 1080)
+            }
+        }
     }
 
     Column(modifier = modifier.fillMaxSize().background(AppBg)) {
@@ -108,7 +120,7 @@ fun CollageScreen(
         ) {
             if (preview != null) {
                 Image(
-                    bitmap = preview.asImageBitmap(),
+                    bitmap = remember(preview) { preview!!.asImageBitmap() },
                     contentDescription = "Collage preview",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier

@@ -84,7 +84,17 @@ fun HomeScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showCredits by remember { mutableStateOf(false) }
-    val shown = if (query.isBlank()) photos else photos.filter { it.name.contains(query, ignoreCase = true) }
+    val shown = remember(photos, query) {
+        if (query.isBlank()) photos
+        else photos.filter { it.name.contains(query, ignoreCase = true) }
+    }
+    // Decode grid thumbnails at display size (3 columns), not a
+    // fixed 360px: smaller on compact phones, sharper on large ones.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val gridThumbPx = remember(screenWidthDp, density) {
+        with(density) { (screenWidthDp / 3).dp.roundToPx() }.coerceIn(120, 480)
+    }
 
     Column(modifier = modifier.fillMaxSize().background(AppBg)) {
         TopAppBar(
@@ -201,7 +211,11 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(12.dp)
                 ) {
-                    UriThumbnail(lastPhotoUri, Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)))
+                    UriThumbnail(
+                        lastPhotoUri,
+                        Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)),
+                        sizePx = with(density) { 52.dp.roundToPx() }
+                    )
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text("Jump back in", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
@@ -263,7 +277,8 @@ fun HomeScreen(
                             item.uri,
                             Modifier
                                 .aspectRatio(1f)
-                                .clickable { onOpenPhoto(item.uri) }
+                                .clickable { onOpenPhoto(item.uri) },
+                            sizePx = gridThumbPx
                         )
                     }
                 }
@@ -313,16 +328,22 @@ fun HomeScreen(
 }
 
 @Composable
-private fun UriThumbnail(uri: Uri, modifier: Modifier = Modifier) {
+private fun UriThumbnail(uri: Uri, modifier: Modifier = Modifier, sizePx: Int = 360) {
     val context = LocalContext.current
-    var bmp by remember(uri) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(uri) {
-        bmp = withContext(Dispatchers.IO) { PhotoRepository.loadThumbnail(context, uri) }
+    var bmp by remember(uri, sizePx) {
+        mutableStateOf(PhotoRepository.cachedThumbnail(uri, sizePx))
+    }
+    LaunchedEffect(uri, sizePx) {
+        if (bmp == null) {
+            bmp = withContext(Dispatchers.IO) {
+                PhotoRepository.loadThumbnail(context, uri, sizePx)
+            }
+        }
     }
     Box(modifier = modifier.background(Color(0xFF262626))) {
         bmp?.let {
             Image(
-                bitmap = it.asImageBitmap(),
+                bitmap = remember(it) { it.asImageBitmap() },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

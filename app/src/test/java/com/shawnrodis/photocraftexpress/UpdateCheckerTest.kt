@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.security.MessageDigest
+import java.time.Instant
 
 /**
  * v0.2.10 tests: patch detection matching the desktop updater —
@@ -212,5 +213,78 @@ class UpdateCheckerTest {
                 info.copy(assetSize = html.size.toLong(), assetDigest = "sha256:${sha256(html)}")
             )
         )
+    }
+
+    @Test
+    fun quietHoursAreTueSatWorkHoursEastern() {
+        // 2026-12-22 is a Tuesday; 18:00Z = 13:00 EST (quiet).
+        assertTrue(UpdateChecker.isQuietTime(Instant.parse("2026-12-22T18:00:00Z").toEpochMilli()))
+        // Tuesday 12:29 EST not yet, 21:00 EST over.
+        assertFalse(UpdateChecker.isQuietTime(Instant.parse("2026-12-22T17:29:00Z").toEpochMilli()))
+        assertFalse(UpdateChecker.isQuietTime(Instant.parse("2026-12-23T02:00:00Z").toEpochMilli()))
+        // Sunday 2026-12-27 13:00 EST: not quiet. Monday neither.
+        assertFalse(UpdateChecker.isQuietTime(Instant.parse("2026-12-27T18:00:00Z").toEpochMilli()))
+        assertFalse(UpdateChecker.isQuietTime(Instant.parse("2026-12-28T18:00:00Z").toEpochMilli()))
+        // Saturday 2026-12-26 13:00 EST: quiet.
+        assertTrue(UpdateChecker.isQuietTime(Instant.parse("2026-12-26T18:00:00Z").toEpochMilli()))
+    }
+
+    @Test
+    fun stagedRolloutAndAutoAction() {
+        val published = Instant.parse("2026-12-27T18:00:00Z").toEpochMilli() // Sunday
+        // Seed 30 -> eligible 30 min after publish.
+        assertEquals(published + 30 * 60_000L, UpdateChecker.stagedEligibleAt(published, 30))
+        assertEquals(0L, UpdateChecker.stagedEligibleAt(0, 30))
+        val f = fp("0.2.11")
+        assertEquals(
+            UpdateChecker.AutoAction.DEFER_STAGED,
+            UpdateChecker.autoAction(published, published, 30, false, f, "", 0)
+        )
+        assertEquals(
+            UpdateChecker.AutoAction.PRESENT,
+            UpdateChecker.autoAction(published + 31 * 60_000L, published, 30, false, f, "", 0)
+        )
+        assertEquals(
+            UpdateChecker.AutoAction.DEFER_BUSY,
+            UpdateChecker.autoAction(published + 31 * 60_000L, published, 30, true, f, "", 0)
+        )
+        // Already auto-presented this asset an hour ago: 24 h cooldown.
+        assertEquals(
+            UpdateChecker.AutoAction.DEFER_COOLDOWN,
+            UpdateChecker.autoAction(
+                published + 31 * 60_000L, published, 30, false, f, f,
+                published + 31 * 60_000L - 3_600_000L
+            )
+        )
+    }
+
+    @Test
+    fun backoffAndPeriodicDelays() {
+        assertTrue(UpdateChecker.backoffDelayMs(1, 0) in 15 * 60_000L..17 * 60_000L)
+        assertTrue(UpdateChecker.backoffDelayMs(2, 0) > UpdateChecker.backoffDelayMs(1, 0))
+        assertTrue(UpdateChecker.backoffDelayMs(20, 0) <= 6 * 3_600_000L + 36 * 60_000L)
+        assertTrue(UpdateChecker.periodicDelayMs(0) == 6 * 3_600_000L)
+        assertTrue(UpdateChecker.initialDelayMs(0) == 3_000L)
+    }
+
+    @Test
+    fun parseLatestPrefersArm64SplitOnArm64() {
+        val json = """
+            {"tag_name":"v0.2.11","body":"notes","published_at":"2026-12-24T12:00:00Z","assets":[
+              {"name":"PhotoCraftExpress_v0.2.11.apk","size":58000000,"updated_at":"x","digest":"sha256:uni","browser_download_url":"https://example.invalid/uni.apk"},
+              {"name":"PhotoCraftExpress_v0.2.11_arm64-v8a.apk","size":37000000,"updated_at":"x","digest":"sha256:arm","browser_download_url":"https://example.invalid/arm.apk"}
+            ]}
+        """.trimIndent()
+        val arm = UpdateChecker.parseLatest(json, listOf("arm64-v8a", "armeabi-v7a"))!!
+        assertEquals("PhotoCraftExpress_v0.2.11_arm64-v8a.apk", arm.assetName)
+        assertEquals("0.2.11", UpdateChecker.fingerprintVersion(arm.fingerprint))
+        assertTrue(arm.publishedAtMs > 0)
+        val other = UpdateChecker.parseLatest(json, listOf("armeabi-v7a"))!!
+        assertEquals("PhotoCraftExpress_v0.2.11.apk", other.assetName)
+        // No split in the release: arm64 falls back to universal.
+        val uniOnly = UpdateChecker.parseLatest(
+            json.replace("_arm64-v8a", "_x86"), listOf("arm64-v8a")
+        )!!
+        assertEquals("PhotoCraftExpress_v0.2.11.apk", uniOnly.assetName)
     }
 }

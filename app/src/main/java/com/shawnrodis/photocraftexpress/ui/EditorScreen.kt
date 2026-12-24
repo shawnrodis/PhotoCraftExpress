@@ -291,7 +291,7 @@ fun EditorScreen(
     // The cache resets with the photo.
     var lookThumbs by remember(sourceBitmap) { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
     val lookThumbBase = remember(sourceBitmap) {
-        BitmapBridge.downscale(BitmapBridge.toPixelImage(sourceBitmap), 240)
+        BitmapBridge.downscale(source, 240)
     }
     val lookThumbScope = rememberCoroutineScope()
     val lookThumbInflight = remember(sourceBitmap) { mutableSetOf<String>() }
@@ -318,10 +318,10 @@ fun EditorScreen(
     // Per-adjustment live thumbnails for the Adjustments strip: each
     // adjustment alone at a demo value, rendered from a small downscale
     // of the current photo (same pattern as lookThumbs).
-    var adjustThumbs by remember { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
+    var adjustThumbs by remember(sourceBitmap) { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
     LaunchedEffect(sourceBitmap) {
         adjustThumbs = withContext(Dispatchers.Default) {
-            val small = BitmapBridge.downscale(BitmapBridge.toPixelImage(sourceBitmap), 160)
+            val small = BitmapBridge.downscale(source, 160)
             adjustThumbStates().associate { (name, demoAdj) ->
                 name to BitmapBridge.toBitmap(
                     PixelPipeline.render(small, EditState(adj = demoAdj))
@@ -334,10 +334,10 @@ fun EditorScreen(
     // the background around the person, Background dims the person.
     // Without a detected person all three fall back to the plain photo
     // and the panel shows its "No person found" notice instead.
-    var maskThumbs by remember { mutableStateOf<Map<AdjustMask, Bitmap>>(emptyMap()) }
+    var maskThumbs by remember(sourceBitmap) { mutableStateOf<Map<AdjustMask, Bitmap>>(emptyMap()) }
     LaunchedEffect(sourceBitmap, analysis) {
         maskThumbs = withContext(Dispatchers.Default) {
-            val smallPx = BitmapBridge.downscale(BitmapBridge.toPixelImage(sourceBitmap), 120)
+            val smallPx = BitmapBridge.downscale(source, 120)
             val fullBmp = BitmapBridge.toBitmap(smallPx)
             val mask = analysis?.personMask
             if (mask == null || analysis?.personFound != true) {
@@ -386,7 +386,7 @@ fun EditorScreen(
     // The pipeline never mutates its input (every stage allocates), so
     // sharing this base across renders is safe.
     val previewBase = remember(sourceBitmap) {
-        BitmapBridge.downscale(BitmapBridge.toPixelImage(sourceBitmap), 1024)
+        BitmapBridge.downscale(source, 1024)
     }
     // Drag-time 512px base (v0.2.5 lag fix): derived from the cached
     // 1024px base, so no extra load or decode cost. The worker renders
@@ -488,7 +488,7 @@ fun EditorScreen(
         beforeBitmap = withContext(Dispatchers.Default) {
             BitmapBridge.toBitmap(
                 PixelPipeline.render(
-                    BitmapBridge.downscale(BitmapBridge.toPixelImage(sourceBitmap), 1024),
+                    BitmapBridge.downscale(source, 1024),
                     geometryState, true
                 )
             )
