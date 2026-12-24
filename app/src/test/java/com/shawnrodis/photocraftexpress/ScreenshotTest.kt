@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onRoot
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.shawnrodis.photocraftexpress.ui.BitmapBridge
@@ -47,7 +45,7 @@ import java.io.FileOutputStream
 class ScreenshotTest {
 
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val outDir: File
         get() = File(
@@ -81,7 +79,16 @@ class ScreenshotTest {
         compose.waitForIdle()
         Thread.sleep(settleMs)
         compose.waitForIdle()
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        // captureToImage() waits on a draw latch that never fires
+        // under Robolectric; draw the window to a canvas instead
+        // (the Roborazzi approach) and crop to the surface box.
+        val decor = compose.activity.window.decorView
+        val full = Bitmap.createBitmap(
+            decor.width.coerceAtLeast(1), decor.height.coerceAtLeast(1),
+            Bitmap.Config.ARGB_8888
+        )
+        decor.draw(android.graphics.Canvas(full))
+        val bitmap = Bitmap.createBitmap(full, 0, 0, 824, 1784)
         FileOutputStream(File(outDir, fileName)).use { out ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
