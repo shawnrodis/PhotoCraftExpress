@@ -436,6 +436,7 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
     // what is on screen — the photo/collage underneath is left
     // exactly as it was and comes back when the tour ends.
     var tourStep by remember { mutableStateOf<Int?>(null) }
+    var tourSaved by remember { mutableStateOf(0) }
     var tourPrepared by remember { mutableStateOf<BitmapBridge.PreparedEditor?>(null) }
     var tourPhotos by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var tourThumbs by remember {
@@ -480,6 +481,7 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
             tourThumbs = thumbs
             tourCollage = collage
             Diagnostics.log("screenshot", "capture-all started")
+            tourSaved = 0
             tourStep = 0
         }
     }
@@ -490,6 +492,7 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
         val activity = context as? android.app.Activity
         val ok = activity != null &&
             Screenshots.captureScreen(activity, plan.fileName, plan.settleMs)
+        if (ok) tourSaved++
         Diagnostics.log(
             "screenshot",
             "capture-all ${plan.section} ${if (ok) "saved ${plan.fileName}" else "failed"}"
@@ -500,7 +503,7 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
             tourStep = null
             Toast.makeText(
                 context,
-                "Saved ${Screenshots.TOUR.size} screenshots to Downloads.",
+                "Saved $tourSaved of ${Screenshots.TOUR.size} screenshots to Downloads.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -606,43 +609,6 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
     }
 
     when {
-        tourStep != null -> {
-            when (Screenshots.TOUR[tourStep!!].section) {
-                "home" -> HomeScreen(
-                    photos = tourPhotos,
-                    permissionGranted = true,
-                    lastPhotoUri = tourPhotos.firstOrNull()?.uri,
-                    onRequestPermission = {},
-                    onPickPhoto = {},
-                    onPickCollage = {},
-                    onOpenPhoto = {},
-                    demoThumbnails = tourThumbs
-                )
-                "looks", "adjustments" -> {
-                    val section = Screenshots.TOUR[tourStep!!].section
-                    // Fresh editor per stop so the tool really is
-                    // the one the stop names.
-                    key(section) {
-                        EditorScreen(
-                            prepared = tourPrepared!!,
-                            sourceUri = Uri.parse("photocraft-sample://photo/0"),
-                            onBack = {},
-                            initialTool = if (section == "adjustments") {
-                                EditorTool.Adjustments
-                            } else {
-                                EditorTool.Looks
-                            }
-                        )
-                    }
-                }
-                else -> CollageScreen(
-                    uris = emptyList(),
-                    onBack = {},
-                    demoBitmaps = tourCollage
-                )
-            }
-        }
-
         collageUris.isNotEmpty() -> {
             CollageScreen(
                 uris = collageUris,
@@ -693,6 +659,52 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
             onCaptureScreen = { captureScreen("photocraft-home.png") },
             onCaptureAll = { captureAllSections() }
         )
+    }
+
+    // Capture-all overlay: drawn over the real screen, which
+    // stays composed underneath so an edit in progress (history,
+    // tool, panel state) survives the tour untouched. Every tour
+    // surface paints the full window opaque, so captures show the
+    // tour only.
+    if (tourStep != null) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(AppBg)
+        ) {
+            when (Screenshots.TOUR[tourStep!!].section) {
+                "home" -> HomeScreen(
+                    photos = tourPhotos,
+                    permissionGranted = true,
+                    lastPhotoUri = tourPhotos.firstOrNull()?.uri,
+                    onRequestPermission = {},
+                    onPickPhoto = {},
+                    onPickCollage = {},
+                    onOpenPhoto = {},
+                    demoThumbnails = tourThumbs
+                )
+                "looks", "adjustments" -> {
+                    val section = Screenshots.TOUR[tourStep!!].section
+                    // Fresh editor per stop so the tool really is
+                    // the one the stop names.
+                    key(section) {
+                        EditorScreen(
+                            prepared = tourPrepared!!,
+                            sourceUri = Uri.parse("photocraft-sample://photo/0"),
+                            onBack = {},
+                            initialTool = if (section == "adjustments") {
+                                EditorTool.Adjustments
+                            } else {
+                                EditorTool.Looks
+                            }
+                        )
+                    }
+                }
+                else -> CollageScreen(
+                    uris = emptyList(),
+                    onBack = {},
+                    demoBitmaps = tourCollage
+                )
+            }
+        }
     }
 
     // Dismissible changelog note, shown once after an update lands.
