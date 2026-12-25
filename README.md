@@ -24,11 +24,27 @@ time. There is no Play Store listing.
 
 ## Screenshots
 
-| Home | Looks | Adjustments | Collage |
+| Home | Looks | Adjustments | Heal |
 | --- | --- | --- | --- |
-| <img src="assets/screenshots/photocraft-home.png" alt="Home screen with the sample photo grid" width="200"> | <img src="assets/screenshots/photocraft-editor.png" alt="Editor with the Looks strip open" width="200"> | <img src="assets/screenshots/photocraft-adjustments.png" alt="Editor with the Adjustments strip and slider" width="200"> | <img src="assets/screenshots/photocraft-collage.png" alt="Collage screen with a four-photo grid" width="200"> |
+| <img src="assets/screenshots/photocraft-home-v2.png" alt="Home screen" width="200"> | <img src="assets/screenshots/photocraft-looks-v2.png" alt="Looks screen" width="200"> | <img src="assets/screenshots/photocraft-adjustments-v2.png" alt="Adjustments screen" width="200"> | <img src="assets/screenshots/photocraft-heal-v2.png" alt="Heal screen" width="200"> |
 
-The four above are from my phone. The app also has a Capture all
+| Crop | Smooth | Face | Reshape |
+| --- | --- | --- | --- |
+| <img src="assets/screenshots/photocraft-crop-v2.png" alt="Crop screen" width="200"> | <img src="assets/screenshots/photocraft-smooth-v2.png" alt="Smooth screen" width="200"> | <img src="assets/screenshots/photocraft-face-v2.png" alt="Face screen" width="200"> | <img src="assets/screenshots/photocraft-reshape-v2.png" alt="Reshape screen" width="200"> |
+
+| Draw | Background | Insert Objects | Overlays |
+| --- | --- | --- | --- |
+| <img src="assets/screenshots/photocraft-draw-v2.png" alt="Draw screen" width="200"> | <img src="assets/screenshots/photocraft-background-v2.png" alt="Background screen" width="200"> | <img src="assets/screenshots/photocraft-insert-objects-v2.png" alt="Insert Objects screen" width="200"> | <img src="assets/screenshots/photocraft-overlays-v2.png" alt="Overlays screen" width="200"> |
+
+| Text | Stickers | Borders | Eyes |
+| --- | --- | --- | --- |
+| <img src="assets/screenshots/photocraft-text-v2.png" alt="Text screen" width="200"> | <img src="assets/screenshots/photocraft-stickers-v2.png" alt="Stickers screen" width="200"> | <img src="assets/screenshots/photocraft-borders-v2.png" alt="Borders screen" width="200"> | <img src="assets/screenshots/photocraft-eyes-v2.png" alt="Eyes screen" width="200"> |
+
+| Collage |
+| --- |
+| <img src="assets/screenshots/photocraft-collage-v2.png" alt="Collage screen" width="200"> |
+
+The shots above are from my phone. The app also has a Capture all
 sections button (in the About dialog and the editor menu) that
 walks home, the editor once per tool tab — Looks, Adjustments,
 Heal, Crop, Smooth, Face, and the rest — and Collage, all with a
