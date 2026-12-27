@@ -40,6 +40,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,7 +49,9 @@ import java.util.TimeZone
 /**
  * Diagnostics log: a small rotating text log in app-private storage
  * (files/diagnostics/), on by default, toggleable from the About
- * dialog, where it can also be copied or shared for a bug report.
+ * dialog, where it can also be copied, shared, or sent as a
+ * prefilled GitHub issue (reviewed/submitted by the user in the
+ * browser; no token, nothing auto-submitted) for a bug report.
  *
  * It records startup (version/build, device, Android, display,
  * network, permission state), lifecycle, update check / download /
@@ -164,6 +167,35 @@ fun buildCrashReport(
     else recentLog.forEach { sb.append(diagSanitize(it)).append('\n') }
     return sb.toString()
 }
+/**
+ * Prefilled GitHub "new issue" URL carrying the recent log, for the
+ * Send log button. The app holds no GitHub token and submits
+ * nothing: the browser opens the issue form and the user reviews,
+ * edits and submits it themselves (issues are public, so that form
+ * is the review step). Lines are re-sanitised here as a backstop,
+ * and the oldest drop until the encoded URL fits a conservative
+ * cap, so the tail of the log is what survives truncation.
+ */
+fun githubIssueUrl(repo: String, appLabel: String, logText: String): String {
+    var lines = logText.lines().map { diagSanitize(it) }.filter { it.isNotEmpty() }
+    if (lines.isEmpty()) lines = listOf("(log is empty)")
+    fun build(ls: List<String>): String {
+        val log = ls.joinToString("\n").replace("```", "` ` `")
+        val body = "Describe the problem here:\n\n\n---\n" +
+            "$appLabel diagnostics log (sanitised, most recent part — " +
+            "please review before submitting):\n\n```text\n$log\n```\n"
+        return "https://github.com/$repo/issues/new?title=" +
+            URLEncoder.encode("Bug report: $appLabel", "UTF-8") +
+            "&body=" + URLEncoder.encode(body, "UTF-8")
+    }
+    var url = build(lines)
+    while (url.length > 7000 && lines.size > 1) {
+        lines = lines.drop(maxOf(1, lines.size / 10))
+        url = build(lines)
+    }
+    return url
+}
+
 object Diagnostics {
 
     private const val PREFS = "photocraft_express"
@@ -427,6 +459,34 @@ object Diagnostics {
         }
     }
 
+    /**
+     * Send log button: opens the prefilled GitHub issue form for
+     * this app's repo in the browser. False if no browser handled it
+     * (caller suggests Copy log instead). Works with an empty log —
+     * the header still carries version/device for the report.
+     */
+    fun sendLog(context: Context): Boolean {
+        log("diagnostics", "send log: opening GitHub issue form")
+        val header = "PhotoCraft Express v${versionName.ifEmpty { "unknown" }} " +
+            "(build ${if (versionCode == 0) "unknown" else versionCode}) on " +
+            "${Build.MANUFACTURER} ${Build.MODEL}, Android " +
+            "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+        val url = githubIssueUrl(
+            "shawnrodis/PhotoCraftExpress",
+            "PhotoCraft Express v${versionName.ifEmpty { "unknown" }}",
+            header + "\n" + readLog(context)
+        )
+        return try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            )
+            true
+        } catch (e: Exception) {
+            error("diagnostics", "opening the issue form failed", e)
+            false
+        }
+    }
+
     /** True (once) if the previous process died on an uncaught crash. */
     fun consumeCrashMarker(context: Context): Boolean = try {
         val marker = java.io.File(
@@ -622,7 +682,7 @@ fun DiagnosticsSection() {
                 "exports, crashes) to help with bug reports, and saves a " +
                 "crash report to Downloads if the app crashes. No photo " +
                 "names or photos, and nothing is sent anywhere unless " +
-                "you copy or share it.",
+                "you copy, share or send it.",
             fontSize = 12.sp,
             color = Color(0xFF9E9E9E)
         )
@@ -668,6 +728,23 @@ fun DiagnosticsSection() {
                     Toast.makeText(context, "No log yet.", Toast.LENGTH_SHORT).show()
                 }
             }) { Text("Share log", maxLines = 1, softWrap = false) }
+            Spacer(Modifier.size(8.dp))
+            TextButton(onClick = {
+                if (!Diagnostics.sendLog(context)) {
+                    Toast.makeText(
+                        context,
+                        "No browser found — use Copy log instead.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }) { Text("Send log", maxLines = 1, softWrap = false) }
         }
+        Text(
+            "Send log opens a prefilled GitHub issue (public) with the " +
+                "recent log for you to review and submit — nothing is " +
+                "sent until you do.",
+            fontSize = 12.sp,
+            color = Color(0xFF9E9E9E)
+        )
     }
 }

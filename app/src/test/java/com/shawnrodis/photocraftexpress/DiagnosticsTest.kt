@@ -5,6 +5,7 @@ import com.shawnrodis.photocraftexpress.ui.buildCrashReport
 import com.shawnrodis.photocraftexpress.ui.crashFileName
 import com.shawnrodis.photocraftexpress.ui.diagSanitize
 import com.shawnrodis.photocraftexpress.ui.diagTail
+import com.shawnrodis.photocraftexpress.ui.githubIssueUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,6 +76,29 @@ class DiagnosticsTest {
         assertTrue(report.contains("Stack trace:"))
         assertTrue(report.contains("line one"))
         assertFalse(report.contains("/storage/"))
+    }
+
+    @Test
+    fun sendLogUrlPrefilledSanitisedAndTruncated() {
+        val lines = (0 until 400).map { "send entry $it " + "y".repeat(80) } +
+            "open /storage/emulated/0/DCIM/IMG_0001.jpg token=<redacted>"
+        val url = githubIssueUrl(
+            "shawnrodis/PhotoCraftExpress", "PhotoCraft Express v0.2.11",
+            lines.joinToString("\n")
+        )
+        assertTrue(
+            url.startsWith(
+                "https://github.com/shawnrodis/PhotoCraftExpress/issues/new?title="
+            )
+        )
+        assertTrue(url.length <= 7000)
+        val body = java.net.URLDecoder.decode(url.substringAfter("&body="), "UTF-8")
+        assertTrue(body.contains("send entry 399"))
+        assertFalse(body.contains("send entry 0 "))
+        assertFalse(body.contains("IMG_0001"))
+        assertFalse(body.contains("SECRET9"))
+        assertTrue(body.contains("Describe the problem"))
+        assertTrue(body.contains("review before"))
     }
 
     @Test
