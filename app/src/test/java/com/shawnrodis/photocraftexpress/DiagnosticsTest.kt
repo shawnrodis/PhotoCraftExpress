@@ -5,7 +5,9 @@ import com.shawnrodis.photocraftexpress.ui.buildCrashReport
 import com.shawnrodis.photocraftexpress.ui.crashFileName
 import com.shawnrodis.photocraftexpress.ui.diagSanitize
 import com.shawnrodis.photocraftexpress.ui.diagTail
+import com.shawnrodis.photocraftexpress.ui.exitReasonName
 import com.shawnrodis.photocraftexpress.ui.githubIssueUrl
+import com.shawnrodis.photocraftexpress.ui.shortFingerprint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -99,6 +101,20 @@ class DiagnosticsTest {
         assertFalse(body.contains("SECRET9"))
         assertTrue(body.contains("Describe the problem"))
         assertTrue(body.contains("review before"))
+    }
+
+    @Test
+    fun exitReasonAndShortFingerprint() {
+        assertEquals("crash_native", exitReasonName(5))
+        assertEquals("signaled", exitReasonName(2))
+        assertEquals("unknown(0)", exitReasonName(0))
+        assertEquals(
+            "PhotoCraftExpress_v0.2.11.apk@0123456789ab",
+            shortFingerprint(
+                "PhotoCraftExpress_v0.2.11.apk|123|2026-12-27|sha256:0123456789abcdef"
+            )
+        )
+        assertEquals("none", shortFingerprint(null))
     }
 
     @Test

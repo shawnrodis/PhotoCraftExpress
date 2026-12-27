@@ -370,7 +370,8 @@ object UpdateChecker {
         } else "never"
         val result = status.ifEmpty { "not checked yet this install" }
         return "fleet: PhotoCraft Express $version role=android " +
-            "last-update-check=$whenText result=$result (installed $version)"
+            "last-update-check=$whenText result=$result (installed $version " +
+            "fp=${shortFingerprint(installedFingerprint(context))})"
     }
 
     fun recordAutoPresented(context: Context, fingerprint: String) {
@@ -825,7 +826,9 @@ object UpdateChecker {
             "update",
             "check ${if (manual) "manual" else "launch"}: current=$currentVersion " +
                 "latest=${latest.versionName} asset=${latest.assetName} " +
-                "size=${latest.assetSize} decision=$result"
+                "size=${latest.assetSize} decision=$result " +
+                "installedFp=${shortFingerprint(installed)} " +
+                "latestFp=${shortFingerprint(latest.fingerprint)}"
         )
         return result
     }
