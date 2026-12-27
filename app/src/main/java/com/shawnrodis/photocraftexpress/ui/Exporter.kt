@@ -87,10 +87,13 @@ object Exporter {
         size: ExportSize, format: ExportFormat, quality: Int,
         watermark: WatermarkStyle
     ): RenderResult = withContext(Dispatchers.Default) {
+        val startedAt = System.currentTimeMillis()
         Diagnostics.log(
             "export",
-            "render start: ${Diagnostics.displayName(context, sourceUri)} " +
-                "format=$format quality=$quality watermark=$watermark"
+            "render start: format=$format quality=$quality " +
+                "watermark=$watermark size=$size " +
+                "inserted=${state.insertedImages.size} " +
+                "text=${state.textItems.size} stickers=${state.stickerItems.size}"
         )
         val full = BitmapBridge.loadImage(
             context, sourceUri,
@@ -148,7 +151,12 @@ object Exporter {
             bmp = Bitmap.createScaledBitmap(bmp, target.first, target.second, true)
         }
         bmp = applyWatermark(bmp, watermark)
-        Diagnostics.log("export", "render ok: ${bmp.width}x${bmp.height}")
+        Diagnostics.log(
+            "export",
+            "render ok: ${bmp.width}x${bmp.height} from " +
+                "${full.width}x${full.height} in " +
+                "${System.currentTimeMillis() - startedAt}ms"
+        )
         RenderResult(bmp, null)
     }
 
@@ -170,6 +178,7 @@ object Exporter {
             Diagnostics.error("export", "$action failed: ${error ?: "Export failed."}")
             return error ?: "Export failed."
         }
+        val startedAt = System.currentTimeMillis()
         val name = exportFileName(format)
         val result = when (action) {
             ExportAction.SAVE -> saveToGallery(context, bmp, format, quality, name, sourceUri)
@@ -177,7 +186,11 @@ object Exporter {
             ExportAction.WALLPAPER -> setWallpaper(context, bmp, format, quality, name, sourceUri)
             ExportAction.PRINT -> "Print must run on the main thread."
         }
-        Diagnostics.log("export", "$action $name: $result")
+        Diagnostics.log(
+            "export",
+            "$action done: ${bmp.width}x${bmp.height} $format " +
+                "in ${System.currentTimeMillis() - startedAt}ms: $result"
+        )
         return result
     }
 
@@ -243,7 +256,7 @@ object Exporter {
                 val uri = context.contentResolver.insert(
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
                 ) ?: run {
-                    Diagnostics.error("export", "save failed: MediaStore refused $name")
+                    Diagnostics.error("export", "save failed: MediaStore refused the image")
                     return "Save failed: MediaStore refused the image."
                 }
                 context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -260,7 +273,10 @@ object Exporter {
                 values.clear()
                 values.put(MediaStore.Images.Media.IS_PENDING, 0)
                 context.contentResolver.update(uri, values, null, null)
-                Diagnostics.log("export", "save ok: $name ${bmp.width}x${bmp.height} $format")
+                Diagnostics.log(
+                    "export",
+                    "save ok: ${bmp.width}x${bmp.height} $format quality=$quality"
+                )
                 "Saved to Pictures/PhotoCraftExpress"
             } else {
                 @Suppress("DEPRECATION")
@@ -280,11 +296,16 @@ object Exporter {
                     XmpCopy.copyXmpToFile(context, sourceUri, file)
                 }
                 MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf(format.mime), null)
-                Diagnostics.log("export", "save ok: $name ${bmp.width}x${bmp.height} $format")
+                Diagnostics.log(
+                    "export",
+                    "save ok (legacy): ${bmp.width}x${bmp.height} $format quality=$quality"
+                )
                 "Saved to Pictures/PhotoCraftExpress"
             }
         } catch (e: Exception) {
-            Diagnostics.error("export", "save failed: $name", e)
+            Diagnostics.error(
+                "export", "save failed: ${bmp.width}x${bmp.height} $format", e
+            )
             "Save failed: ${e.message ?: "unknown error"}"
         }
     }
@@ -322,10 +343,13 @@ object Exporter {
             // The system share sheet covers Messages, Messenger, Drive and
             // every other target — nothing app-specific is hardcoded.
             context.startActivity(Intent.createChooser(intent, "Share photo"))
-            Diagnostics.log("export", "share ok: $name ${bmp.width}x${bmp.height} $format")
+            Diagnostics.log(
+                "export",
+                "share ok: ${bmp.width}x${bmp.height} $format ${file.length()} byte(s)"
+            )
             "Opening share sheet…"
         } catch (e: Exception) {
-            Diagnostics.error("export", "share failed: $name", e)
+            Diagnostics.error("export", "share failed: ${bmp.width}x${bmp.height} $format", e)
             "Share failed: ${e.message ?: "unknown error"}"
         }
     }
@@ -342,10 +366,13 @@ object Exporter {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(intent, "Set as wallpaper"))
-            Diagnostics.log("export", "wallpaper ok: $name ${bmp.width}x${bmp.height} $format")
+            Diagnostics.log(
+                "export",
+                "wallpaper ok: ${bmp.width}x${bmp.height} $format ${file.length()} byte(s)"
+            )
             "Choose where to set the wallpaper…"
         } catch (e: Exception) {
-            Diagnostics.error("export", "wallpaper failed: $name", e)
+            Diagnostics.error("export", "wallpaper failed: ${bmp.width}x${bmp.height} $format", e)
             "Wallpaper failed: ${e.message ?: "unknown error"}"
         }
     }
@@ -360,10 +387,10 @@ object Exporter {
             val helper = PrintHelper(context)
             helper.scaleMode = PrintHelper.SCALE_MODE_FIT
             helper.printBitmap(name, bmp)
-            Diagnostics.log("export", "print ok: $name ${bmp.width}x${bmp.height}")
+            Diagnostics.log("export", "print ok: ${bmp.width}x${bmp.height}")
             "Opening print preview…"
         } catch (e: Exception) {
-            Diagnostics.error("export", "print failed: $name", e)
+            Diagnostics.error("export", "print failed: ${bmp.width}x${bmp.height}", e)
             "Print failed: ${e.message ?: "unknown error"}"
         }
     }

@@ -32,6 +32,7 @@ object PhotoRepository {
         thumbCache.get(cacheKey(uri, sizePx))
 
     fun queryPhotos(context: Context): List<PhotoItem> {
+        val startedAt = System.currentTimeMillis()
         val items = mutableListOf<PhotoItem>()
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
@@ -63,8 +64,18 @@ object PhotoRepository {
                 }
             }
         } catch (e: SecurityException) {
+            Diagnostics.error(
+                "photos",
+                "grid query denied (media permission) after " +
+                    "${System.currentTimeMillis() - startedAt}ms"
+            )
             return emptyList()
         }
+        Diagnostics.log(
+            "photos",
+            "grid query ok: ${items.size} photo(s) in " +
+                "${System.currentTimeMillis() - startedAt}ms"
+        )
         return items
     }
 
@@ -77,6 +88,11 @@ object PhotoRepository {
                 BitmapBridge.loadImage(context, uri, sizePx)?.let { BitmapBridge.toBitmap(it) }
             }
         } catch (e: Exception) {
+            Diagnostics.error(
+                "photos",
+                "thumbnail failed at ${sizePx}px: " +
+                    (e.message ?: e.javaClass.simpleName)
+            )
             null
         }
         if (bmp != null) thumbCache.put(cacheKey(uri, sizePx), bmp)

@@ -122,7 +122,14 @@ object FaceAnalysis {
         val w = input.width.toFloat()
         val h = input.height.toFloat()
         val faces = if (!needFaces) emptyList() else try {
+            val startedAt = System.currentTimeMillis()
             val found = Tasks.await(faceClient.process(InputImage.fromBitmap(input, 0)))
+            Diagnostics.log(
+                "ml",
+                "face detection ok: ${found.size} face(s) on " +
+                    "${input.width}x${input.height} in " +
+                    "${System.currentTimeMillis() - startedAt}ms"
+            )
             found.mapNotNull { face ->
                 val box = face.boundingBox
                 if (box.width() <= 0 || box.height() <= 0) return@mapNotNull null
@@ -156,11 +163,15 @@ object FaceAnalysis {
         } catch (e: Throwable) {
             // Throwable, not just Exception: a native model that
             // fails to load (Error) is still just "no result".
+            Diagnostics.error(
+                "ml", "face detection failed: ${e.javaClass.simpleName}: ${e.message ?: ""}"
+            )
             emptyList()
         }
         var personMask: PixelImage? = null
         var personFound = false
         if (needPerson) try {
+            val startedAt = System.currentTimeMillis()
             val mask = Tasks.await(segmenter.process(InputImage.fromBitmap(input, 0)))
             val mw = mask.width
             val mh = mask.height
@@ -176,7 +187,17 @@ object FaceAnalysis {
             }
             personMask = PixelImage(px, mw, mh)
             personFound = maxConf > 0.5f
+            Diagnostics.log(
+                "ml",
+                "person segmentation ok: found=$personFound mask=${mw}x$mh " +
+                    "on ${input.width}x${input.height} in " +
+                    "${System.currentTimeMillis() - startedAt}ms"
+            )
         } catch (e: Throwable) {
+            Diagnostics.error(
+                "ml",
+                "person segmentation failed: ${e.javaClass.simpleName}: ${e.message ?: ""}"
+            )
             personMask = null
         }
         Result(faces, personMask, personFound)

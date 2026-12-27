@@ -212,6 +212,7 @@ fun EditorScreen(
 
     // --- Tool / panel state -------------------------------------------
     var tool by remember { mutableStateOf(initialTool) }
+    LaunchedEffect(tool) { Diagnostics.log("editor", "tool: $tool") }
     var adjustTab by remember { mutableStateOf(AdjustTab.ADJUSTMENTS) }
     var cropTab by remember { mutableStateOf(CropTab.ASPECT) }
     var aspectSel by remember { mutableStateOf<AspectSel>(AspectSel.Original) }

@@ -990,15 +990,18 @@ object UpdateChecker {
             if (file.isFile && verifyDownload(file, info) == null &&
                 archiveProblem(context, file, info) == null
             ) {
-                Diagnostics.log("update", "download reused verified cache: ${file.name}")
+                Diagnostics.log("update", "download reused verified cache (${file.length()} bytes)")
                 return@withContext file
             }
-            Diagnostics.log(
-                "update", "download start: ${info.assetName} (${info.assetSize} bytes)"
-            )
             val part = File(dir, file.name + ".part")
             if (info.assetSize > 0 && part.length() >= info.assetSize) part.delete()
             val resumeFrom = if (part.isFile) part.length() else 0L
+            val startedAt = System.currentTimeMillis()
+            Diagnostics.log(
+                "update",
+                "download start: v${info.versionName} (${info.assetSize} bytes" +
+                    (if (resumeFrom > 0) ", resuming at $resumeFrom" else "") + ")"
+            )
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 20000
             conn.readTimeout = 60000
@@ -1029,7 +1032,10 @@ object UpdateChecker {
                 return@withContext null
             }
             Diagnostics.log(
-                "update", "download ok and verified: ${file.name} (${file.length()} bytes)"
+                "update",
+                "download ok and verified: v${info.versionName} " +
+                    "(${file.length()} bytes) in " +
+                    "${System.currentTimeMillis() - startedAt}ms"
             )
             file
         } catch (e: Exception) {
@@ -1065,10 +1071,10 @@ object UpdateChecker {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(intent)
-            Diagnostics.log("update", "installer launched for ${apkFile.name}")
+            Diagnostics.log("update", "installer launched (${apkFile.length()} bytes)")
             true
         } catch (e: Exception) {
-            Diagnostics.error("update", "installer launch failed for ${apkFile.name}", e)
+            Diagnostics.error("update", "installer launch failed", e)
             false
         }
     }

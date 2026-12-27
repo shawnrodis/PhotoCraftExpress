@@ -106,25 +106,35 @@ object BitmapBridge {
         logLabel: String? = null
     ): PixelImage? {
         // Diagnostics: labelled loads (open, export source, collage,
-        // inserted photo) log success/failure with the file name
-        // only. Unlabelled loads (thumbnails) stay quiet.
+        // inserted photo) log success/failure with dimensions and
+        // timing only — never the file name. Unlabelled loads
+        // (thumbnails) stay quiet.
+        val startedAt = System.currentTimeMillis()
         val result = try {
             loadImageInner(context, uri, maxLongEdge, maxPixels)
         } catch (e: Exception) {
             if (logLabel != null) {
                 Diagnostics.error(
-                    "image", "$logLabel failed: ${Diagnostics.displayName(context, uri)}", e
+                    "image",
+                    "$logLabel failed after ${System.currentTimeMillis() - startedAt}ms",
+                    e
                 )
             }
             throw e
         }
         if (logLabel != null) {
-            val name = Diagnostics.displayName(context, uri)
             if (result == null) {
-                Diagnostics.error("image", "$logLabel failed (undecodable): $name")
+                Diagnostics.error(
+                    "image",
+                    "$logLabel failed (undecodable) after " +
+                        "${System.currentTimeMillis() - startedAt}ms"
+                )
             } else {
                 Diagnostics.log(
-                    "image", "$logLabel ok: $name ${result.width}x${result.height}"
+                    "image",
+                    "$logLabel ok: ${result.width}x${result.height} " +
+                        "(cap ${maxLongEdge}px) in " +
+                        "${System.currentTimeMillis() - startedAt}ms"
                 )
             }
         }

@@ -68,6 +68,29 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        Diagnostics.log(
+            "lifecycle",
+            "foreground, network=${Diagnostics.networkSummary(this)}"
+        )
+    }
+
+    override fun onPause() {
+        Diagnostics.log("lifecycle", "background")
+        super.onPause()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Diagnostics.log("lifecycle", "trim memory level=$level")
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        Diagnostics.error("lifecycle", "low memory")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Diagnostics first, so the crash handler is in place and the
@@ -497,7 +520,7 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
         if (ok) tourSaved++
         Diagnostics.log(
             "screenshot",
-            "capture-all ${plan.section} ${if (ok) "saved ${plan.fileName}" else "failed"}"
+            "capture-all ${plan.section} ${if (ok) "saved" else "failed"}"
         )
         if (step + 1 < Screenshots.TOUR.size) {
             tourStep = step + 1
@@ -512,6 +535,7 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
     }
 
     fun manualUpdateCheck() {
+        Diagnostics.log("update", "manual check requested")
         scope.launch {
             val latest = UpdateChecker.fetchLatest(context)
             when {
@@ -542,7 +566,10 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
     var permissionGranted by remember { mutableStateOf(hasMediaPermission(context)) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted -> permissionGranted = granted }
+    ) { granted ->
+        Diagnostics.log("permission", "media permission granted=$granted")
+        permissionGranted = granted
+    }
     LaunchedEffect(Unit) {
         if (!permissionGranted) permissionLauncher.launch(mediaPermission())
     }
@@ -555,7 +582,10 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
     // the user chose "don't ask again", which the system then honors.
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* no state: read at export time */ }
+    ) { granted ->
+        // No state: read at export time. Result logged only.
+        Diagnostics.log("permission", "media-location permission granted=$granted")
+    }
     LaunchedEffect(Unit) {
         val loc = locationPermission()
         if (loc != null && !hasLocationPermission(context)) locationPermissionLauncher.launch(loc)
@@ -575,7 +605,7 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
     var editorSource by remember { mutableStateOf<BitmapBridge.PreparedEditor?>(null) }
 
     fun openPhoto(uri: Uri) {
-        Diagnostics.log("image", "open ${Diagnostics.displayName(context, uri)}")
+        Diagnostics.log("image", "open requested")
         try {
             context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (e: Exception) {
@@ -602,11 +632,23 @@ private fun AppRoot(firstLaunch: UpdateChecker.FirstLaunchAction) {
         // downscales) off the main thread; the loading screen
         // covers this, and first editor composition does no
         // full-size bitmap work.
+        val startedAt = System.currentTimeMillis()
         val loaded = withContext(Dispatchers.IO) {
             BitmapBridge.loadImage(context, uri, maxLongEdge = 1600, logLabel = "open")
         }
         editorSource = loaded?.let {
             withContext(Dispatchers.Default) { BitmapBridge.prepareEditorOpen(it) }
+        }
+        if (editorSource != null) {
+            Diagnostics.log(
+                "image",
+                "editor ready in ${System.currentTimeMillis() - startedAt}ms"
+            )
+        } else {
+            Diagnostics.error(
+                "image",
+                "editor open failed after ${System.currentTimeMillis() - startedAt}ms"
+            )
         }
     }
 
