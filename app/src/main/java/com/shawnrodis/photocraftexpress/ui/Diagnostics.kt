@@ -65,25 +65,29 @@ import java.util.TimeZone
  * the user copies or shares the log themselves.
  */
 
+// Precompiled once: diagSanitize runs on every log line (and on
+// every line of a crash report tail), so recompiling these per
+// call was pure overhead. Patterns unchanged.
+private val DIAG_URL_RE = Regex("""https?://[^\s'")]+""")
+private val DIAG_CONTENT_URI_RE = Regex("""content://[^\s'")]+""")
+private val DIAG_PATH_RE = Regex("""(?<![\w.])/(?:storage|data|sdcard|mnt|home|Users)/[^\s'")]*""")
+private val DIAG_EMAIL_RE = Regex("""[\w.+-]+@[\w-]+\.[\w.-]+""")
+private val DIAG_FILE_RE = Regex("""\b[\w.-]+\.(?:jpe?g|png|heic|heif|webp|gif|pdf|mp4|mov)\b""", RegexOption.IGNORE_CASE)
+private val DIAG_SECRET_RE = Regex("""\b(token|api[-_ ]?key|password|secret|authorization|auth)\b\s*[:=]\s*\S+""", RegexOption.IGNORE_CASE)
+private val DIAG_BEARER_RE = Regex("""\bBearer\s+\S+""", RegexOption.IGNORE_CASE)
+private val DIAG_WHITESPACE_RE = Regex("""\s+""")
+
 /** Backstop sanitiser for every log line and crash report. */
 fun diagSanitize(msg: String?): String {
     var out = msg ?: ""
-    out = Regex("""https?://[^\s'")]+""").replace(out, "[url]")
-    out = Regex("""content://[^\s'")]+""").replace(out, "[content-uri]")
-    out = Regex("""(?<![\w.])/(?:storage|data|sdcard|mnt|home|Users)/[^\s'")]*""")
-        .replace(out, "[path]")
-    out = Regex("""[\w.+-]+@[\w-]+\.[\w.-]+""").replace(out, "[email]")
-    out = Regex(
-        """\b[\w.-]+\.(?:jpe?g|png|heic|heif|webp|gif|pdf|mp4|mov)\b""",
-        RegexOption.IGNORE_CASE
-    ).replace(out, "[file]")
-    out = Regex(
-        """\b(token|api[-_ ]?key|password|secret|authorization|auth)\b\s*[:=]\s*\S+""",
-        RegexOption.IGNORE_CASE
-    ).replace(out, "$1=[redacted]")
-    out = Regex("""\bBearer\s+\S+""", RegexOption.IGNORE_CASE)
-        .replace(out, "Bearer [redacted]")
-    out = out.replace(Regex("""\s+"""), " ").trim()
+    out = DIAG_URL_RE.replace(out, "[url]")
+    out = DIAG_CONTENT_URI_RE.replace(out, "[content-uri]")
+    out = DIAG_PATH_RE.replace(out, "[path]")
+    out = DIAG_EMAIL_RE.replace(out, "[email]")
+    out = DIAG_FILE_RE.replace(out, "[file]")
+    out = DIAG_SECRET_RE.replace(out, "$1=[redacted]")
+    out = DIAG_BEARER_RE.replace(out, "Bearer [redacted]")
+    out = out.replace(DIAG_WHITESPACE_RE, " ").trim()
     if (out.length > 500) out = out.substring(0, 500) + "…"
     return out
 }
@@ -290,13 +294,16 @@ object Diagnostics {
     }
 
     private fun append(level: String, tag: String, message: String, throwable: Throwable?) {
+        // Sanitise once: the throttle signature and the written
+        // line use the same cleaned text.
+        val clean = diagSanitize(message)
         if (level == "E" && tag == "crash") {
-            appendNow(level, tag, message, throwable)
+            appendNow(level, tag, clean, throwable)
             return
         }
         synchronized(lock) {
             val now = System.currentTimeMillis()
-            val sig = "$level/$tag ${diagSanitize(message)}"
+            val sig = "$level/$tag $clean"
             val seenAt = recentSigs[sig]
             if (seenAt != null && now - seenAt < 30_000) return
             recentSigs[sig] = now
@@ -306,13 +313,13 @@ object Diagnostics {
             }
         }
         try {
-            writer.execute { appendNow(level, tag, message, throwable) }
+            writer.execute { appendNow(level, tag, clean, throwable) }
         } catch (e: Exception) {
             // Logging must never take the app down with it.
         }
     }
 
-    private fun appendNow(level: String, tag: String, message: String, throwable: Throwable?) {
+    private fun appendNow(level: String, tag: String, cleanMessage: String, throwable: Throwable?) {
         val context: Context
         synchronized(lock) {
             if (!enabled) return
@@ -322,7 +329,7 @@ object Diagnostics {
             val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
             val line = StringBuilder()
                 .append(stamp).append(' ').append(level).append('/').append(tag)
-                .append(": ").append(diagSanitize(message)).append('\n')
+                .append(": ").append(cleanMessage).append('\n')
             if (throwable != null) {
                 // Sanitised stack: exception messages can carry
                 // paths/URLs, so every line passes the sanitiser.
