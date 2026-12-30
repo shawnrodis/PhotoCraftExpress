@@ -144,6 +144,16 @@ object Exporter {
                 )
                 if (px != null) inserted[layer.id.toString()] = BitmapBridge.toBitmap(px)
             }
+            // The export proceeds without a failed layer; say so in
+            // one summary line, not just the per-load failure above.
+            val dropped = state.insertedImages.size - inserted.size
+            if (dropped > 0) {
+                Diagnostics.error(
+                    "export",
+                    "render proceeding without $dropped of " +
+                        "${state.insertedImages.size} inserted photo(s) (load failed)"
+                )
+            }
             bmp = LayerComposite.composite(bmp, state, inserted)
         }
         val target = size.outputSize(bmp.width, bmp.height)

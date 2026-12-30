@@ -118,8 +118,10 @@ object XmpCopy {
             val bytes = destFile.readBytes()
             val injected = injectXmpPacket(bytes, packet)
             if (!injected.contentEquals(bytes)) destFile.writeBytes(injected)
-        } catch (_: Exception) {
-            // Metadata only: never fail an export over it.
+        } catch (e: Exception) {
+            // Metadata only: never fail an export over it, but log
+            // the loss (no packet in the source stays silent above).
+            Diagnostics.error("export", "xmp copy failed", e)
         }
     }
 
@@ -140,8 +142,10 @@ object XmpCopy {
             context.contentResolver.openFileDescriptor(outputUri, "w")?.use { pfd ->
                 FileOutputStream(pfd.fileDescriptor).write(injected)
             }
-        } catch (_: Exception) {
-            // Metadata only: never fail an export over it.
+        } catch (e: Exception) {
+            // Metadata only: never fail an export over it, but log
+            // the loss (no packet in the source stays silent above).
+            Diagnostics.error("export", "xmp copy failed", e)
         }
     }
 }

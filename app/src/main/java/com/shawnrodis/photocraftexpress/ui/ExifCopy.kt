@@ -108,8 +108,10 @@ object ExifCopy {
             val dst = ExifInterface(destFile.absolutePath)
             copyAttributes(src, dst, exportW, exportH)
             dst.saveAttributes()
-        } catch (_: Exception) {
-            // EXIF is metadata, never worth failing an export over.
+        } catch (e: Exception) {
+            // EXIF is metadata, never worth failing an export over —
+            // but a silent loss is undiagnosable, so log the reason.
+            Diagnostics.error("export", "exif copy failed", e)
         }
     }
 
@@ -155,12 +157,18 @@ object ExifCopy {
     /** Same, but the source is a content:// URI (the editor's photo). */
     fun copyFromUri(context: Context, sourceUri: Uri, destFile: File, exportW: Int, exportH: Int) {
         try {
-            val src = openSourceExif(context, sourceUri) ?: return
+            val src = openSourceExif(context, sourceUri)
+            if (src == null) {
+                Diagnostics.error("export", "exif copy skipped: source EXIF unreadable")
+                return
+            }
             val dst = ExifInterface(destFile.absolutePath)
             copyAttributes(src, dst, exportW, exportH)
             dst.saveAttributes()
-        } catch (_: Exception) {
-            // EXIF is metadata, never worth failing an export over.
+        } catch (e: Exception) {
+            // EXIF is metadata, never worth failing an export over —
+            // but a silent loss is undiagnosable, so log the reason.
+            Diagnostics.error("export", "exif copy failed", e)
         }
     }
 
@@ -176,14 +184,20 @@ object ExifCopy {
      */
     fun copyToOutputUri(context: Context, sourceUri: Uri, outputUri: Uri, exportW: Int, exportH: Int) {
         try {
-            val src = openSourceExif(context, sourceUri) ?: return
+            val src = openSourceExif(context, sourceUri)
+            if (src == null) {
+                Diagnostics.error("export", "exif copy skipped: source EXIF unreadable")
+                return
+            }
             context.contentResolver.openFileDescriptor(outputUri, "rw")?.use { pfd ->
                 val dst = ExifInterface(pfd.fileDescriptor)
                 copyAttributes(src, dst, exportW, exportH)
                 dst.saveAttributes()
             }
-        } catch (_: Exception) {
-            // EXIF is metadata, never worth failing an export over.
+        } catch (e: Exception) {
+            // EXIF is metadata, never worth failing an export over —
+            // but a silent loss is undiagnosable, so log the reason.
+            Diagnostics.error("export", "exif copy failed", e)
         }
     }
 

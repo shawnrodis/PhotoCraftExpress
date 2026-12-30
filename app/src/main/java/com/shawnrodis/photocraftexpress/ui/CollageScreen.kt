@@ -80,11 +80,21 @@ fun CollageScreen(
             bitmaps = demoBitmaps
             return@LaunchedEffect
         }
+        val wanted = uris.take(CollageMath.MAX_PHOTOS)
         bitmaps = withContext(Dispatchers.IO) {
-            uris.take(CollageMath.MAX_PHOTOS).mapNotNull { uri ->
+            wanted.mapNotNull { uri ->
                 BitmapBridge.loadImage(context, uri, maxLongEdge = 1600, logLabel = "collage open")
                     ?.let { BitmapBridge.toBitmap(it) }
             }
+        }
+        // Per-photo failures log in loadImage; this ties the count
+        // to the collage the user actually sees.
+        if (bitmaps.size < wanted.size) {
+            Diagnostics.error(
+                "image",
+                "collage open: ${bitmaps.size} of ${wanted.size} photo(s) " +
+                    "loaded, ${wanted.size - bitmaps.size} dropped"
+            )
         }
     }
 
