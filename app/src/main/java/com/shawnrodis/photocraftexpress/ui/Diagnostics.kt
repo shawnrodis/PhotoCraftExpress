@@ -12,7 +12,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.StatFs
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.compose.foundation.layout.Column
@@ -114,6 +117,68 @@ fun diagTail(lines: List<String>, maxChars: Int = 32768): List<String> {
     return lines.subList(from, lines.size)
 }
 
+/** Uptime as a compact one-token string: 45s, 12m03s, 3h04m. */
+fun formatUptime(uptimeMs: Long): String {
+    val totalSec = (uptimeMs.coerceAtLeast(0L)) / 1000
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val sec = totalSec % 60
+    return when {
+        h > 0 -> "%dh%02dm".format(Locale.US, h, m)
+        m > 0 -> "%dm%02ds".format(Locale.US, m, sec)
+        else -> "%ds".format(Locale.US, sec)
+    }
+}
+
+/** Error lines (level E) present in [logText]. */
+fun countLogErrors(logText: String): Int =
+    logText.lineSequence().count { it.contains(" E/") }
+
+/**
+ * One-line health summary placed FIRST in every copied / shared /
+ * sent log (and in crash reports), so a bug report opens with the
+ * facts that decide most triage: app, version/build, OS/sdk,
+ * session uptime, update state, and how many errors the log holds.
+ * Components are sanitised and the update state is truncated, so
+ * the line stays one short line whatever the state text contains.
+ */
+fun healthSummary(
+    app: String,
+    version: String,
+    build: String,
+    osRelease: String,
+    sdk: Int,
+    uptimeMs: Long,
+    updateState: String,
+    errorCount: Int
+): String {
+    val update = diagSanitize(updateState).take(90).ifEmpty { "unknown" }
+    return diagSanitize(
+        "health: app=$app version=$version build=$build " +
+            "os=Android $osRelease sdk=$sdk uptime=${formatUptime(uptimeMs)} " +
+            "update=[$update] errors-in-log=$errorCount"
+    )
+}
+
+/**
+ * Pure UI-stall watchdog rule: report once when the main thread has
+ * not answered a heartbeat for over [thresholdMs], never twice for
+ * the same stall episode ([alreadyReported] until a heartbeat lands
+ * again), and at most once per [minIntervalMs] across episodes.
+ */
+fun shouldReportStall(
+    nowMs: Long,
+    lastHeartbeatMs: Long,
+    alreadyReported: Boolean,
+    lastReportedAtMs: Long,
+    thresholdMs: Long = 2_000L,
+    minIntervalMs: Long = 30_000L
+): Boolean =
+    !alreadyReported &&
+        lastHeartbeatMs > 0 &&
+        nowMs - lastHeartbeatMs > thresholdMs &&
+        (lastReportedAtMs == 0L || nowMs - lastReportedAtMs >= minIntervalMs)
+
 /**
  * Standalone crash report for the Downloads folder. Exception
  * messages pass the same sanitiser as log lines; stack frames keep
@@ -128,9 +193,11 @@ fun buildCrashReport(
     timestampIso: String,
     threadName: String,
     error: Throwable,
-    recentLog: List<String>
+    recentLog: List<String>,
+    healthLine: String = ""
 ): String {
     val sb = StringBuilder()
+    if (healthLine.isNotEmpty()) sb.append(diagSanitize(healthLine)).append('\n')
     sb.append(app).append(" crash report\n")
     sb.append("App: ").append(app).append('\n')
     sb.append("Version: ").append(version).append(" (build ").append(build).append(")\n")
@@ -176,7 +243,12 @@ fun buildCrashReport(
  * and the oldest drop until the encoded URL fits a conservative
  * cap, so the tail of the log is what survives truncation.
  */
-fun githubIssueUrl(repo: String, appLabel: String, logText: String): String {
+fun githubIssueUrl(
+    repo: String,
+    appLabel: String,
+    logText: String,
+    keepFirstLine: Boolean = false
+): String {
     var lines = logText.lines().map { diagSanitize(it) }.filter { it.isNotEmpty() }
     if (lines.isEmpty()) lines = listOf("(log is empty)")
     fun build(ls: List<String>): String {
@@ -190,7 +262,14 @@ fun githubIssueUrl(repo: String, appLabel: String, logText: String): String {
     }
     var url = build(lines)
     while (url.length > 7000 && lines.size > 1) {
-        lines = lines.drop(maxOf(1, lines.size / 10))
+        // The health summary is line 1 and must survive truncation:
+        // drop the oldest lines after it, never the summary itself.
+        lines = if (keepFirstLine) {
+            listOf(lines.first()) +
+                lines.drop(1).drop(maxOf(1, (lines.size - 1) / 10))
+        } else {
+            lines.drop(maxOf(1, lines.size / 10))
+        }
         url = build(lines)
     }
     return url
@@ -392,10 +471,18 @@ object Diagnostics {
         Thread(r, "diagnostics-writer").apply { isDaemon = true }
     }
     private var appContext: Context? = null
-    private var enabled = true
+    @Volatile private var enabled = true
     private var crashHandlerInstalled = false
     private var versionName: String = ""
     private var versionCode: Int = 0
+    // Session start (monotonic) for the health line's uptime.
+    @Volatile private var startedAtElapsedMs: Long = 0L
+    // UI-stall watchdog state (see startStallWatchdog).
+    @Volatile private var foreground = true
+    @Volatile private var lastHeartbeatMs: Long = 0L
+    @Volatile private var stallReported = false
+    @Volatile private var lastStallReportedAtMs: Long = 0L
+    private var watchdogStarted = false
     // Per-signature throttle: identical repeats within 30 s are
     // recorded once, even when other lines interleave.
     private val recentSigs = LinkedHashMap<String, Long>()
@@ -451,8 +538,12 @@ object Diagnostics {
             enabled = isEnabled(context)
             this.versionName = versionName
             this.versionCode = versionCode
+            if (startedAtElapsedMs == 0L) {
+                startedAtElapsedMs = SystemClock.elapsedRealtime()
+            }
         }
         installCrashHandler()
+        startStallWatchdog()
         val dm = context.resources.displayMetrics
         val config = context.resources.configuration
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -503,6 +594,102 @@ object Diagnostics {
                 log("gpu", gpuSummary(context.applicationContext))
             } catch (e: Exception) { /* best effort */ }
         }.apply { isDaemon = true; name = "diagnostics-gpu" }.start()
+    }
+
+    /** Session uptime; falls back to process start before init. */
+    fun uptimeMs(): Long {
+        val now = SystemClock.elapsedRealtime()
+        val start = if (startedAtElapsedMs > 0) startedAtElapsedMs
+            else android.os.Process.getStartElapsedRealtime()
+        return (now - start).coerceAtLeast(0L)
+    }
+
+    /**
+     * The one-line health summary for [logText] (error count is
+     * counted in the text being exported, so it matches what the
+     * reader of the log will see).
+     */
+    fun healthLine(context: Context, logText: String): String = healthSummary(
+        app = "PhotoCraft Express",
+        version = versionName.ifEmpty { "unknown" },
+        build = if (versionCode == 0) "unknown" else versionCode.toString(),
+        osRelease = Build.VERSION.RELEASE ?: "?",
+        sdk = Build.VERSION.SDK_INT,
+        uptimeMs = uptimeMs(),
+        updateState = UpdateChecker.compactStatus(context),
+        errorCount = countLogErrors(logText)
+    )
+
+    /**
+     * Foreground gate for the stall watchdog: a backgrounded /
+     * frozen process must not report its own suspension as a UI
+     * stall, so returning to the foreground resets the heartbeat
+     * baseline and the episode flag.
+     */
+    fun setForeground(value: Boolean) {
+        foreground = value
+        if (value) {
+            lastHeartbeatMs = SystemClock.elapsedRealtime()
+            stallReported = false
+        }
+    }
+
+    /**
+     * UI stall watchdog: a daemon thread posts a heartbeat to the
+     * main looper every 500 ms and, if the main thread has not run
+     * it for over 2 s while the app is in the foreground, logs one
+     * deduped "ui-stall" error per stall episode (at most one per
+     * 30 s). It only ever posts a no-op and writes a log line from
+     * its own thread — it never blocks or touches the UI.
+     */
+    private fun startStallWatchdog() {
+        synchronized(lock) {
+            if (watchdogStarted) return
+            watchdogStarted = true
+        }
+        val mainHandler = Handler(Looper.getMainLooper())
+        lastHeartbeatMs = SystemClock.elapsedRealtime()
+        Thread {
+            try {
+                // Cold-start grace: startup work is not a stall.
+                Thread.sleep(5_000)
+                lastHeartbeatMs = SystemClock.elapsedRealtime()
+            } catch (e: InterruptedException) {
+                return@Thread
+            }
+            while (true) {
+                try {
+                    Thread.sleep(500)
+                    if (!foreground || !enabled) {
+                        lastHeartbeatMs = SystemClock.elapsedRealtime()
+                        stallReported = false
+                        continue
+                    }
+                    mainHandler.post {
+                        lastHeartbeatMs = SystemClock.elapsedRealtime()
+                        stallReported = false
+                    }
+                    val now = SystemClock.elapsedRealtime()
+                    if (shouldReportStall(
+                            now, lastHeartbeatMs, stallReported,
+                            lastStallReportedAtMs
+                        )
+                    ) {
+                        stallReported = true
+                        lastStallReportedAtMs = now
+                        error(
+                            "ui-stall",
+                            "main thread unresponsive for " +
+                                "${now - lastHeartbeatMs}ms (>2000ms watchdog)"
+                        )
+                    }
+                } catch (e: InterruptedException) {
+                    return@Thread
+                } catch (e: Exception) {
+                    // The watchdog must never take the app down.
+                }
+            }
+        }.apply { isDaemon = true; name = "ui-stall-watchdog" }.start()
     }
 
     fun log(tag: String, message: String) {
@@ -616,7 +803,12 @@ object Diagnostics {
         if (text.isBlank()) return false
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             ?: return false
-        clipboard.setPrimaryClip(ClipData.newPlainText("PhotoCraft Express log", tail(text)))
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText(
+                "PhotoCraft Express log",
+                healthLine(context, text) + "\n" + tail(text)
+            )
+        )
         log("diagnostics", "log copied to clipboard")
         return true
     }
@@ -628,7 +820,7 @@ object Diagnostics {
         return try {
             val dir = File(context.cacheDir, LOG_DIR).apply { mkdirs() }
             val file = File(dir, LOG_NAME)
-            file.writeText(text, Charsets.UTF_8)
+            file.writeText(healthLine(context, text) + "\n" + text, Charsets.UTF_8)
             val uri = FileProvider.getUriForFile(
                 context, "${context.packageName}.fileprovider", file
             )
@@ -655,6 +847,7 @@ object Diagnostics {
      */
     fun sendLog(context: Context): Boolean {
         log("diagnostics", "send log: opening GitHub issue form")
+        val logText = readLog(context)
         val header = "PhotoCraft Express v${versionName.ifEmpty { "unknown" }} " +
             "(build ${if (versionCode == 0) "unknown" else versionCode}) on " +
             "${Build.MANUFACTURER} ${Build.MODEL}, Android " +
@@ -662,7 +855,8 @@ object Diagnostics {
         val url = githubIssueUrl(
             "shawnrodis/PhotoCraftExpress",
             "PhotoCraft Express v${versionName.ifEmpty { "unknown" }}",
-            header + "\n" + readLog(context)
+            healthLine(context, logText) + "\n" + header + "\n" + logText,
+            keepFirstLine = true
         )
         return try {
             context.startActivity(
@@ -744,7 +938,8 @@ object Diagnostics {
                             .format(Date(now)),
                         threadName = thread.name,
                         error = throwable,
-                        recentLog = tail
+                        recentLog = tail,
+                        healthLine = healthLine(context, tail.joinToString("\n"))
                     )
                     val outcome = writeCrashFile(context, name, report)
                     error("crash", "crash report $outcome: $name")

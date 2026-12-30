@@ -3,6 +3,7 @@ package com.shawnrodis.photocraftexpress.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.StatFs
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -106,6 +107,8 @@ object UpdateChecker {
     private const val KEY_FIRST_LAUNCH_FP = "update_first_launch_fingerprint"
     private const val KEY_FIRST_LAUNCH_ATTEMPTS = "update_first_launch_attempts"
     private const val KEY_LAST_CHECK_AT = "update_last_check_at"
+    private const val KEY_CLOCK_SKEW_MS = "update_clock_skew_ms"
+    private const val KEY_CLOCK_SKEW_AT = "update_clock_skew_at"
 
     data class ReleaseInfo(
         val tag: String,
@@ -372,6 +375,111 @@ object UpdateChecker {
         return "fleet: PhotoCraft Express $version role=android " +
             "last-update-check=$whenText result=$result (installed $version " +
             "fp=${shortFingerprint(installedFingerprint(context))})"
+    }
+
+    /**
+     * Compact update state for the diagnostics health line: last
+     * check result plus the installed-asset fingerprint prefix.
+     */
+    fun compactStatus(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val status = (prefs.getString(KEY_STATUS, "") ?: "")
+            .ifEmpty { "not checked yet" }
+        return "$status fp=${shortFingerprint(installedFingerprint(context))}"
+    }
+
+    // --- Pre-update environment check (warn-only, logged) ---
+    // A nearly-full disk and a badly skewed clock are the two
+    // environment faults that make an update fail confusingly
+    // (truncated download / installer refusal, TLS or "asset from
+    // the future" weirdness). Both are checked before a download
+    // and only ever logged as warnings — they never block an
+    // update the user or the auto-updater asked for.
+
+    /** Parses an HTTP Date header (RFC 1123, GMT). Null if absent/bad. */
+    fun parseHttpDate(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        return try {
+            java.text.SimpleDateFormat(
+                "EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US
+            ).apply { timeZone = java.util.TimeZone.getTimeZone("GMT") }
+                .parse(header.trim())?.time
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Pure pre-update warnings. Disk: an update needs roughly the
+     * download + rollback stash + installer headroom, ~3x the APK
+     * (or a flat 150 MB when the asset size is unknown). Clock:
+     * skew vs GitHub beyond 5 minutes is worth naming. Empty list
+     * means the environment looks fine. Warn-only by design.
+     */
+    fun preUpdateWarnings(
+        freeBytes: Long,
+        assetSizeBytes: Long,
+        clockSkewMs: Long?
+    ): List<String> {
+        val warnings = mutableListOf<String>()
+        val needed = if (assetSizeBytes > 0) assetSizeBytes * 3
+            else 150L * 1024 * 1024
+        if (freeBytes in 0 until needed) {
+            warnings += "low free disk: ${freeBytes / (1024 * 1024)}MB free, " +
+                "update wants ~${needed / (1024 * 1024)}MB headroom"
+        }
+        if (clockSkewMs != null && kotlin.math.abs(clockSkewMs) > 5 * 60_000L) {
+            warnings += "clock skew vs GitHub ${clockSkewMs / 1000}s " +
+                "(device clock ${if (clockSkewMs > 0) "ahead" else "behind"})"
+        }
+        return warnings
+    }
+
+    /** Records clock skew measured against GitHub's Date header. */
+    fun recordClockSkew(context: Context, skewMs: Long) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_CLOCK_SKEW_MS, skewMs)
+            .putLong(KEY_CLOCK_SKEW_AT, System.currentTimeMillis()).apply()
+    }
+
+    /** Last measured skew, or null if none / measured over 6 h ago. */
+    fun lastClockSkewMs(context: Context): Long? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val at = prefs.getLong(KEY_CLOCK_SKEW_AT, 0L)
+        if (at == 0L || System.currentTimeMillis() - at > 6L * 60 * 60 * 1000) {
+            return null
+        }
+        return prefs.getLong(KEY_CLOCK_SKEW_MS, 0L)
+    }
+
+    /**
+     * Logs the pre-update environment check (free disk where the
+     * download lands, clock skew vs GitHub from the last check).
+     * Warn-only: the caller proceeds regardless. Call off the main
+     * thread (StatFs).
+     */
+    fun logPreUpdateCheck(context: Context, info: ReleaseInfo) {
+        try {
+            val freeBytes = try {
+                StatFs(context.cacheDir.absolutePath).availableBytes
+            } catch (e: Exception) {
+                -1L
+            }
+            val skewMs = lastClockSkewMs(context)
+            val warnings = preUpdateWarnings(freeBytes, info.assetSize, skewMs)
+            Diagnostics.log(
+                "update",
+                "pre-update check: freeDisk=" +
+                    (if (freeBytes >= 0) "${freeBytes / (1024 * 1024)}MB" else "unknown") +
+                    " asset=${info.assetSize} bytes clockSkewVsGitHub=" +
+                    (skewMs?.let { "${it / 1000}s" } ?: "unknown") +
+                    if (warnings.isEmpty()) " warnings=none"
+                    else " WARNINGS (continuing anyway): " +
+                        warnings.joinToString("; ")
+            )
+        } catch (e: Exception) {
+            // Warn-only diagnostics must never block an update.
+        }
     }
 
     fun recordAutoPresented(context: Context, fingerprint: String) {
@@ -902,6 +1010,18 @@ object UpdateChecker {
             conn.setRequestProperty("User-Agent", "PhotoCraftExpress")
             conn.connectTimeout = 15000
             conn.readTimeout = 15000
+            // Clock skew vs GitHub, from the response Date header:
+            // recorded for the pre-update check (warn-only there).
+            parseHttpDate(conn.getHeaderField("Date"))?.let { serverMs ->
+                val skewMs = System.currentTimeMillis() - serverMs
+                recordClockSkew(context, skewMs)
+                if (kotlin.math.abs(skewMs) > 60_000L) {
+                    Diagnostics.log(
+                        "update",
+                        "clock skew vs GitHub ${skewMs / 1000}s"
+                    )
+                }
+            }
             if (conn.responseCode != 200) {
                 Diagnostics.error("update", "check failed: GitHub HTTP ${conn.responseCode}")
                 return@withContext null
@@ -987,6 +1107,9 @@ object UpdateChecker {
             onError("This release has no APK attached.")
             return@withContext null
         }
+        // Free-disk + clock-skew check, warn-only and logged,
+        // before any download (or cache reuse) starts.
+        logPreUpdateCheck(context, info)
         try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val file = File(dir, info.assetName.ifEmpty { expectedAssetName(info.versionName) })

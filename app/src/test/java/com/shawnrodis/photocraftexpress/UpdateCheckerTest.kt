@@ -309,4 +309,41 @@ class UpdateCheckerTest {
         )!!
         assertEquals("PhotoCraftExpress_v0.2.11.apk", uniOnly.assetName)
     }
+
+    @Test
+    fun preUpdateWarningsAreWarnOnlyThresholds() {
+        val mb = 1024L * 1024
+        // Plenty of disk, small skew: no warnings.
+        assertTrue(UpdateChecker.preUpdateWarnings(10_000 * mb, 37 * mb, 2_000).isEmpty())
+        // Unknown skew does not warn by itself.
+        assertTrue(UpdateChecker.preUpdateWarnings(10_000 * mb, 37 * mb, null).isEmpty())
+        // Free disk under ~3x the APK warns.
+        val low = UpdateChecker.preUpdateWarnings(50 * mb, 37 * mb, 0)
+        assertEquals(1, low.size)
+        assertTrue(low[0].contains("low free disk"))
+        // Unknown asset size falls back to the flat 150 MB floor.
+        assertEquals(1, UpdateChecker.preUpdateWarnings(100 * mb, 0, 0).size)
+        assertTrue(UpdateChecker.preUpdateWarnings(200 * mb, 0, 0).isEmpty())
+        // Skew beyond 5 minutes warns, either direction; at 5 min it does not.
+        assertTrue(UpdateChecker.preUpdateWarnings(10_000 * mb, 37 * mb, 300_000).isEmpty())
+        val ahead = UpdateChecker.preUpdateWarnings(10_000 * mb, 37 * mb, 600_000)
+        assertEquals(1, ahead.size)
+        assertTrue(ahead[0].contains("ahead"))
+        val behind = UpdateChecker.preUpdateWarnings(10_000 * mb, 37 * mb, -600_000)
+        assertTrue(behind[0].contains("behind"))
+        // Both faults at once: both named.
+        assertEquals(2, UpdateChecker.preUpdateWarnings(10 * mb, 37 * mb, 600_000).size)
+    }
+
+    @Test
+    fun httpDateHeaderParsesForClockSkew() {
+        val parsed = UpdateChecker.parseHttpDate("Wed, 30 Dec 2026 18:30:32 GMT")
+        assertEquals(
+            java.time.Instant.parse("2026-12-30T18:30:32Z").toEpochMilli(),
+            parsed
+        )
+        assertNull(UpdateChecker.parseHttpDate(null))
+        assertNull(UpdateChecker.parseHttpDate(""))
+        assertNull(UpdateChecker.parseHttpDate("not a date"))
+    }
 }

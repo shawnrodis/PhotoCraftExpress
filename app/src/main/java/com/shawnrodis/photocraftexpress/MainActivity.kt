@@ -70,6 +70,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
+        Diagnostics.setForeground(true)
         Diagnostics.log(
             "lifecycle",
             "foreground, network=${Diagnostics.networkSummary(this)}"
@@ -77,6 +78,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        Diagnostics.setForeground(false)
         Diagnostics.log("lifecycle", "background")
         super.onPause()
     }
