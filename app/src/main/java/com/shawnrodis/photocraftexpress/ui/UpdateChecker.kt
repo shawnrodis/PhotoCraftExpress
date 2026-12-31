@@ -118,7 +118,12 @@ object UpdateChecker {
         val assetName: String = "",
         val assetSize: Long = 0,
         val assetUpdatedAt: String = "",
-        val assetDigest: String = ""
+        val assetDigest: String = "",
+        // Delta updates (patched 2026-12-31): the release's
+        // delta-manifest.json URL and every .bsdiff asset's
+        // verbatim download URL by exact name. Never constructed.
+        val deltaManifestUrl: String? = null,
+        val deltaAssetUrls: Map<String, String> = emptyMap()
     ) {
         /** name|size|updated_at|digest of the release APK asset. */
         val fingerprint: String
@@ -790,7 +795,7 @@ object UpdateChecker {
                 pending, witness, packageLastUpdateTime(context), currentVersion
             )
         ) {
-            Diagnostics.log("update", "install confirmed for ${fingerprintVersion(pending)}; baselined, crash watch armed")
+            Diagnostics.log("update", "install confirmed (landed) for ${fingerprintVersion(pending)} fp=${shortFingerprint(pending)}; baselined, crash watch armed")
             prefs.edit()
                 .putString(KEY_INSTALLED_FINGERPRINT, pending)
                 .putString(KEY_FIRST_LAUNCH_FP, pending)
@@ -962,6 +967,8 @@ object UpdateChecker {
             var assetSize = 0L
             var assetUpdatedAt = ""
             var assetDigest = ""
+            var deltaManifestUrl: String? = null
+            val deltaAssetUrls = mutableMapOf<String, String>()
             val assets = obj.optJSONArray("assets")
             if (assets != null) {
                 for (want in wanted) {
@@ -982,6 +989,14 @@ object UpdateChecker {
                     }
                     if (found) break
                 }
+                for (i in 0 until assets.length()) {
+                    val a = assets.getJSONObject(i)
+                    val url = a.optString("browser_download_url", null)
+                        ?: continue
+                    val name = a.optString("name", "")
+                    if (name == "delta-manifest.json") deltaManifestUrl = url
+                    if (name.endsWith(".bsdiff")) deltaAssetUrls[name] = url
+                }
             }
             ReleaseInfo(
                 tag = tag,
@@ -991,7 +1006,9 @@ object UpdateChecker {
                 assetName = assetName,
                 assetSize = assetSize,
                 assetUpdatedAt = assetUpdatedAt,
-                assetDigest = assetDigest
+                assetDigest = assetDigest,
+                deltaManifestUrl = deltaManifestUrl,
+                deltaAssetUrls = deltaAssetUrls
             )
         } catch (e: Exception) {
             null
@@ -1090,6 +1107,174 @@ object UpdateChecker {
     }
 
     /**
+     * Delta path (patched 2026-12-31): if this release carries a
+     * delta-manifest.json and an APK already on the device (the
+     * installed copy, else the rollback stash) hashes to one of
+     * its `from_sha256` entries, download the bsdiff delta,
+     * reconstruct the new APK into [file], and verify it exactly
+     * like a full download. True only when [file] is verified;
+     * any failure logs its reason and returns false so the caller
+     * does the normal full download. Never throws.
+     */
+    private fun tryDeltaDownload(
+        context: Context,
+        info: ReleaseInfo,
+        dir: File,
+        file: File
+    ): Boolean {
+        val startedAt = System.currentTimeMillis()
+        val manifestUrl = info.deltaManifestUrl
+        if (manifestUrl.isNullOrEmpty() || info.assetName.isEmpty() ||
+            info.assetDigest.isEmpty()
+        ) {
+            Diagnostics.log(
+                "update",
+                "delta update: not offered " +
+                    "(manifest=${manifestUrl != null}); full download"
+            )
+            return false
+        }
+        val deltaFile = File(dir, "update.bsdiff.part")
+        val rebuilt = File(dir, file.name + ".rebuilt")
+        try {
+            val manifest = parseDeltaManifest(httpGetCapped(manifestUrl))
+            val bases = listOf(
+                "installed" to File(context.applicationInfo.sourceDir),
+                "rollback-stash" to rollbackFile(context)
+            )
+            var chosen: Triple<DeltaEntry, File, String>? = null
+            var lastReason = "no-base"
+            for ((label, base) in bases) {
+                if (!base.isFile) continue
+                val hashStarted = System.currentTimeMillis()
+                val baseSha = deltaSha256Hex(base)
+                Diagnostics.log(
+                    "update",
+                    "delta update: $label base ${base.length()} bytes " +
+                        "sha=${baseSha.take(12)}… hashed in " +
+                        "${System.currentTimeMillis() - hashStarted}ms"
+                )
+                val (entry, reason) = selectDelta(
+                    manifest, "photocraftexpress", info.versionName,
+                    info.assetName, info.assetDigest, baseSha, base.length()
+                )
+                lastReason = reason
+                if (entry != null) {
+                    chosen = Triple(entry, base, label)
+                    break
+                }
+            }
+            val (entry, base, label) = chosen ?: run {
+                Diagnostics.log(
+                    "update",
+                    "delta update: no usable delta ($lastReason); full download"
+                )
+                return false
+            }
+            val deltaUrl = info.deltaAssetUrls[entry.deltaAsset] ?: run {
+                Diagnostics.log(
+                    "update",
+                    "delta update: ${entry.deltaAsset} not in release " +
+                        "assets; full download"
+                )
+                return false
+            }
+            Diagnostics.log(
+                "update",
+                "delta update: downloading ${entry.deltaSize} bytes " +
+                    "instead of ${info.assetSize} (base=$label)"
+            )
+            downloadToFile(deltaUrl, deltaFile)
+            if (deltaFile.length() != entry.deltaSize ||
+                deltaSha256Hex(deltaFile) != entry.deltaSha256
+            ) {
+                Diagnostics.log(
+                    "update",
+                    "delta update: delta file failed size/hash check; " +
+                        "full download"
+                )
+                return false
+            }
+            applyBsdiffPatch(base, deltaFile, rebuilt)
+            // The rebuilt file carries the expected asset name for
+            // verifyDownload's exact-name check.
+            if (file.exists()) file.delete()
+            if (!rebuilt.renameTo(file)) {
+                Diagnostics.log(
+                    "update",
+                    "delta update: could not finalize APK; full download"
+                )
+                return false
+            }
+            val problem = verifyDownload(file, info)
+                ?: archiveProblem(context, file, info)
+            if (problem != null) {
+                Diagnostics.log(
+                    "update",
+                    "delta update: reconstructed APK failed " +
+                        "verification ($problem); full download"
+                )
+                file.delete()
+                return false
+            }
+            Diagnostics.log(
+                "update",
+                "delta update: reconstructed and verified " +
+                    "${file.length()} bytes from a ${entry.deltaSize}-byte " +
+                    "delta in ${System.currentTimeMillis() - startedAt}ms"
+            )
+            return true
+        } catch (e: Exception) {
+            Diagnostics.error(
+                "update",
+                "delta update failed; falling back to full download",
+                e
+            )
+            return false
+        } finally {
+            deltaFile.delete()
+            rebuilt.delete()
+        }
+    }
+
+    /** GET with a hard size cap (the delta manifest is small). */
+    private fun httpGetCapped(url: String, maxBytes: Int = 1024 * 1024): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15000
+        conn.readTimeout = 30000
+        conn.setRequestProperty("User-Agent", "PhotoCraftExpress")
+        try {
+            if (conn.responseCode != 200) {
+                throw IllegalStateException("HTTP ${conn.responseCode}")
+            }
+            val bytes = conn.inputStream.use { it.readBytes() }
+            if (bytes.size > maxBytes) {
+                throw IllegalStateException("response over $maxBytes bytes")
+            }
+            return String(bytes, Charsets.UTF_8)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun downloadToFile(url: String, dest: File) {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 20000
+        conn.readTimeout = 60000
+        conn.setRequestProperty("User-Agent", "PhotoCraftExpress")
+        try {
+            if (conn.responseCode != 200) {
+                throw IllegalStateException("HTTP ${conn.responseCode}")
+            }
+            conn.inputStream.use { input ->
+                FileOutputStream(dest).use { output -> input.copyTo(output) }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
      * Downloads the release APK into cache/updates/ and verifies it.
      * A previously downloaded file that still verifies is reused
      * (no re-download on retry); an interrupted download resumes
@@ -1117,6 +1302,12 @@ object UpdateChecker {
                 archiveProblem(context, file, info) == null
             ) {
                 Diagnostics.log("update", "download reused verified cache (${file.length()} bytes)")
+                return@withContext file
+            }
+            // Delta first when offered and the on-device base
+            // matches; any failure logs its reason and falls
+            // through to the full download below.
+            if (tryDeltaDownload(context, info, dir, file)) {
                 return@withContext file
             }
             val part = File(dir, file.name + ".part")

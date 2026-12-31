@@ -82,7 +82,7 @@ There's a diagnostics log in About (on by default, can be turned off) for bug re
 
 ## Release notes
 
-Latest is **v0.2.11** (patched 2026-12-30: Send log in About → Diagnostics, crash reports to Downloads, update banner on every screen, smaller arm64 download). Full notes for every version are on the [Releases page](https://github.com/shawnrodis/PhotoCraftExpress/releases).
+Latest is **v0.2.11** (patched 2026-12-31: updates now download a small delta against the copy already on the phone when one is offered, verified with a full-download fallback, and crash reports flag missing-class/resource failures; patched 2026-12-30: Send log in About → Diagnostics, crash reports to Downloads, update banner on every screen, smaller arm64 download). Full notes for every version are on the [Releases page](https://github.com/shawnrodis/PhotoCraftExpress/releases).
 
 ## Building
 

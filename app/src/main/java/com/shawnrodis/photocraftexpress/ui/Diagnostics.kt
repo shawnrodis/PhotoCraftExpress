@@ -180,6 +180,35 @@ fun shouldReportStall(
         (lastReportedAtMs == 0L || nowMs - lastReportedAtMs >= minIntervalMs)
 
 /**
+ * Classifies crashes that smell like R8/resource shrinking removed
+ * something still needed at runtime (missing class/method/field,
+ * resource, or native library) — the failure mode to watch after
+ * a shrink change. Matched by class name over the cause chain so
+ * this stays a pure function. Null for ordinary crashes.
+ */
+fun shrinkSuspectKind(error: Throwable): String? {
+    var current: Throwable? = error
+    var depth = 0
+    while (current != null && depth < 8) {
+        when (current.javaClass.name) {
+            "java.lang.NoClassDefFoundError",
+            "java.lang.ClassNotFoundException" -> return "missing-class"
+            "java.lang.NoSuchMethodError" -> return "missing-method"
+            "java.lang.NoSuchFieldError" -> return "missing-field"
+            "android.content.res.Resources\$NotFoundException" ->
+                return "missing-resource"
+            "java.lang.UnsatisfiedLinkError" -> return "missing-native-lib"
+            "java.lang.VerifyError",
+            "java.lang.IncompatibleClassChangeError",
+            "java.lang.AbstractMethodError" -> return "binary-incompatible"
+        }
+        current = current.cause
+        depth++
+    }
+    return null
+}
+
+/**
  * Standalone crash report for the Downloads folder. Exception
  * messages pass the same sanitiser as log lines; stack frames keep
  * class/method/line only.
@@ -207,6 +236,10 @@ fun buildCrashReport(
     sb.append("Thread: ").append(threadName).append('\n')
     sb.append("Exception: ").append(error.javaClass.name)
         .append(": ").append(diagSanitize(error.message)).append('\n')
+    shrinkSuspectKind(error)?.let {
+        sb.append("Shrink-suspect: ").append(it)
+            .append(" (possible R8/resource-shrink removal)").append('\n')
+    }
     var cause = error.cause
     var depth = 0
     while (cause != null && depth < 8) {
@@ -909,6 +942,9 @@ object Diagnostics {
                         "uncaught exception on thread ${thread.name}",
                         throwable
                     )
+                    shrinkSuspectKind(throwable)?.let {
+                        error("crash", "shrink-suspect crash: $it")
+                    }
                     val now = System.currentTimeMillis()
                     val unique = "%04x".format(
                         (System.nanoTime() xor android.os.Process.myPid().toLong()) and 0xffff

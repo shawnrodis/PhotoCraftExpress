@@ -148,6 +148,10 @@ dependencies {
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
 
+    // Delta updates: bzip2 streams inside BSDIFF40 patches.
+    // R8 shrinks this to the bzip2 classes actually used.
+    implementation("org.apache.commons:commons-compress:1.26.2")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
