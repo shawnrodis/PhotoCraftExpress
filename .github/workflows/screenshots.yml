@@ -21,6 +21,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Same exact-key Gradle cache as the APK build (no partial
+      # restore-keys); see android-build.yml.
+      - name: Cache Gradle
+        id: gradle-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-${{ runner.arch }}-jdk17-temurin-gradle8.7-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Log cache result
+        run: |
+          echo "cache: result=${{ steps.gradle-cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
+          echo "cache key: ${{ runner.os }}-${{ runner.arch }}-jdk17-temurin-gradle8.7-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}"
       - name: Render screenshots
         run: |
           chmod +x gradlew tools/screenshots.sh
